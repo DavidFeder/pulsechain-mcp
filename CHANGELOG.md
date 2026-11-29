@@ -5,11 +5,9 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.15] - 2026-11-29
 
-### Changed
-
-- Removed offline g4mm4 execution and beacon endpoints (`rpc-pulsechain.g4mm4.io`, `rpc-testnet-pulsechain.g4mm4.io`). Default mainnet failover starts with official `https://rpc.pulsechain.com`, then canonical PublicNode, the legacy PublicNode host, and PulseChainStats. Testnet defaults to `https://rpc.v4.testnet.pulsechain.com`.
+Removed offline g4mm4 execution and beacon endpoints (`rpc-pulsechain.g4mm4.io`, `rpc-testnet-pulsechain.g4mm4.io`). Default mainnet failover starts with official `https://rpc.pulsechain.com`, then canonical PublicNode, the legacy PublicNode host, and PulseChainStats. Testnet defaults to `https://rpc.v4.testnet.pulsechain.com`.
 
 ## [1.0.14] - 2026-11-28 — MCP TypeScript SDK **2.4.0** (node **2.1.2**). Protocol stays dual-era `2026-07-28` + `2025-11-25`.
 

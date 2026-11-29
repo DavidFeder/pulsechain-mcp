@@ -1,3 +1,14 @@
+# Release notes — pulsechain-mcp 1.0.15
+
+## What shipped (1.0.15)
+
+- Offline g4mm4 execution and beacon endpoints are removed (`rpc-pulsechain.g4mm4.io`, `rpc-testnet-pulsechain.g4mm4.io`). Those hosts no longer resolve.
+- Default mainnet failover starts with official `https://rpc.pulsechain.com`, then canonical PublicNode (`https://pulsechain-rpc.publicnode.com`), the legacy PublicNode host, and PulseChainStats.
+- Testnet defaults to `https://rpc.v4.testnet.pulsechain.com`.
+- A configured `PULSECHAIN_RPC_URLS` value is still used as written. Delete any copied offline hosts, then restart the MCP host so `pulsechain_health.version` is **1.0.15**.
+
+Version surfaces: package, `SERVER_VERSION`, health, and Docker tag **1.0.15**.
+
 # Release notes — pulsechain-mcp 1.0.14
 
 ## What shipped (1.0.14)

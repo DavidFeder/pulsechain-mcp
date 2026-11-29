@@ -103,7 +103,7 @@ export const DEFAULT_TESTNET_PULSEX_SUBGRAPH_V2 =
 export const DEFAULT_LOG_LEVEL = "info" as const;
 
 export const SERVER_NAME = "pulsechain-mcp";
-export const SERVER_VERSION = "1.0.14";
+export const SERVER_VERSION = "1.0.15";
 
 /**
  * Cap on array elements plus object members in one `tools/call` arguments
