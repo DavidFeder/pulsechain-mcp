@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import {
+  MAX_TOOL_INPUT_ELEMENTS,
   PROTOCOL_MODE,
   SERVER_NAME,
   SERVER_VERSION,
@@ -45,6 +46,9 @@ export function mcpServerInstructions(agentWalletEnabled: boolean): string {
  * - `server/discover` is answered automatically by the SDK when serving via
  *   serveStdio / createMcpHandler; capabilities reflect registered tools + resources.
  * - `requestState.verify` is the HMAC codec for wallet confirm MRTR (no secrets in state).
+ * - `maxToolInputElements` rejects a tool call whose arguments contain more
+ *   array elements and object members than `MAX_TOOL_INPUT_ELEMENTS`, before
+ *   schema validation. Off in the SDK unless set.
  */
 export function createServer(config: AppConfig): McpServer {
   const confirmCodec = getConfirmStateCodec();
@@ -55,6 +59,7 @@ export function createServer(config: AppConfig): McpServer {
     },
     {
       instructions: mcpServerInstructions(config.agentWalletEnabled),
+      maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
       // Integrity-protect multi-round-trip requestState (wallet confirm flows).
       requestState: {
         verify: (state, ctx) => confirmCodec.verify(state, ctx),

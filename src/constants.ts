@@ -111,7 +111,17 @@ export const DEFAULT_TESTNET_PULSEX_SUBGRAPH_V2 =
 export const DEFAULT_LOG_LEVEL = "info" as const;
 
 export const SERVER_NAME = "pulsechain-mcp";
-export const SERVER_VERSION = "1.0.13";
+export const SERVER_VERSION = "1.0.14";
+
+/**
+ * Cap on array elements plus object members in one `tools/call` arguments
+ * object (SDK `maxToolInputElements`). Above portfolio lists (50), quote
+ * ladders (20), and a single contract ABI passed to `read_contract`. The
+ * HTTP body cap (SDK default, 4 MiB) remains the size limit. This stops a
+ * huge nested array from exhausting the process during schema validation.
+ * The same server is used for stdio.
+ */
+export const MAX_TOOL_INPUT_ELEMENTS = 10_000;
 
 /** Sent on JSON-RPC posts. PublicNode returns 403 without a user agent. */
 export const RPC_CLIENT_USER_AGENT = "pulsechain-mcp" as const;

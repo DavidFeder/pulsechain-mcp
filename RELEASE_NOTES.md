@@ -1,3 +1,13 @@
+# Release notes — pulsechain-mcp 1.0.14
+
+## What shipped (1.0.14)
+
+- MCP TypeScript SDK pins move together off **2.0.0**: `@modelcontextprotocol/server` and `@modelcontextprotocol/codemod` **2.4.0**, `@modelcontextprotocol/node` **2.1.2**. Protocol mode stays `dual:2026-07-28+2025-11-25`.
+- Each `McpServer` sets `maxToolInputElements` to 10,000 so one tool call cannot carry an unbounded array or object into schema validation. Ordinary tool arguments, including a single contract ABI on `read_contract`, stay under that cap.
+- Streamable HTTP keeps the SDK’s default 4 MiB body limit. `zod` is at least **4.6.6**, and the HTTP adapter uses `hono@4.13.23` with `@hono/node-server@2.1.11`. Restart the MCP host so `pulsechain_health.version` is **1.0.14**.
+
+Version surfaces: package, `SERVER_VERSION`, health, and Docker tag **1.0.14**.
+
 # Release notes — pulsechain-mcp 1.0.13
 
 ## What shipped (1.0.13)

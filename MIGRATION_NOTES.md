@@ -1,6 +1,6 @@
 # Migration notes — MCP 2026-07-28 dual-era stack
 
-> **Current package version on `main`:** see `package.json` (**1.0.13**). Dual-era MCP remains the protocol default. The TypeScript MCP SDK is pinned to stable **`2.0.0`** (released for the final **2026-07-28** spec). No product-facing `MAX_PLS_*` spend-cap knobs in examples/templates. Agent install default is research-only; wallets-on uses launcher + `.env.wallet` (no master key in host config). Config/env recovery text points at write-only key generation (no console.log key recipe).
+> **Current package version on `main`:** see `package.json` (**1.0.14**). Dual-era MCP remains the protocol default (`2026-07-28` + `2025-11-25`). The TypeScript MCP SDK is pinned exactly to **`@modelcontextprotocol/server@2.4.0`**, **`@modelcontextprotocol/node@2.1.2`**, and **`@modelcontextprotocol/codemod@2.4.0`** (`core` **2.4.0** comes with server). No product-facing `MAX_PLS_*` spend-cap knobs in examples/templates. Agent install default is research-only; wallets-on uses launcher + `.env.wallet` (no master key in host config). Config/env recovery text points at write-only key generation (no console.log key recipe).
 
 This document describes what changed between **v0.1.0** (pre-2026-07-28, MCP TypeScript SDK v1) and the dual-era MCP stack on TypeScript SDK **v2** (introduced as `0.2.0-rc.1` on beta pins; **stable as of 1.0.0**).
 
@@ -8,7 +8,8 @@ This document describes what changed between **v0.1.0** (pre-2026-07-28, MCP Typ
 |-------|--------|
 | **From** | `0.1.0` — `@modelcontextprotocol/sdk` v1, stdio + optional SSE |
 | **To (protocol cut)** | `0.2.0-rc.1` — `@modelcontextprotocol/server` / `node` v2 dual-era |
-| **Current SDK pin (1.0.0)** | `@modelcontextprotocol/server@2.0.0`, `@modelcontextprotocol/node@2.0.0` (**stable**, exact) |
+| **SDK pin at 1.0.0** | `@modelcontextprotocol/server@2.0.0`, `@modelcontextprotocol/node@2.0.0` (**stable**, exact) |
+| **Current SDK pin (1.0.14)** | `@modelcontextprotocol/server@2.4.0`, `@modelcontextprotocol/node@2.1.2`, `@modelcontextprotocol/codemod@2.4.0` (exact) |
 | **Protocol mode** | `dual:2026-07-28+2025-11-25` |
 | **Dual support** | Yes (default) |
 | **Rollback tag** | [`v0.1.0`](https://github.com/DavidFeder/pulsechain-mcp/releases/tag/v0.1.0) |
@@ -21,11 +22,11 @@ This document describes what changed between **v0.1.0** (pre-2026-07-28, MCP Typ
 
 | Before (0.1.0) | After (dual-era v2) | Current (1.0.0) |
 |----------------|---------------------|-----------------|
-| `@modelcontextprotocol/sdk` (monolithic v1) | `@modelcontextprotocol/server` v2 | **`2.0.0` stable** (exact pin) |
-| — | `@modelcontextprotocol/node` v2 | **`2.0.0` stable** (exact pin) |
-| Zod 3-era (via sdk) | `zod@^4.2.0` (Standard Schema / tool list) | same |
+| `@modelcontextprotocol/sdk` (monolithic v1) | `@modelcontextprotocol/server` v2 | **`2.4.0` stable** (exact pin) |
+| — | `@modelcontextprotocol/node` v2 | **`2.1.2` stable** (exact pin; peer is `server@^2.4.0`) |
+| Zod 3-era (via sdk) | `zod@^4.2.0` at the 1.0.0 cut; **`zod@^4.6.6`** as of 1.0.14 | same major |
 
-SDK packages are **pinned exactly** (`2.0.0`). Bump server, node, and codemod packages together; prefer exact pins over floating caret ranges.
+SDK packages are **pinned exactly**. Bump server, node, and codemod together; the node package’s version is not the same number as server. Prefer exact pins over floating caret ranges.
 
 ### Transports
 
