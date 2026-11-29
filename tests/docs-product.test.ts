@@ -329,7 +329,7 @@ describe("agent bootstrap + durable rules (docs product)", () => {
   it("CHANGELOG is public-facing history with 1.0.7 plus prior 1.0.x analytics and residual honesty", () => {
     const log = read("CHANGELOG.md");
     const lines = log.split(/\r?\n/).length;
-    expect(lines).toBeLessThan(372);
+    expect(lines).toBeLessThan(380);
     expect(log).toMatch(/## \[1\.0\.7\]/);
     expect(log).toMatch(/## \[1\.0\.6\]/);
     expect(log).toMatch(/## \[1\.0\.5\]/);

@@ -170,7 +170,7 @@ export function parseRpcUrlList(raw: string | undefined): string[] {
     } catch {
       throw new ConfigError(
         `Invalid RPC URL in list: "${p}". Use absolute http(s) URLs, comma-separated. ` +
-          `Example: http://127.0.0.1:8545,https://rpc-pulsechain.g4mm4.io`,
+          `Example: http://127.0.0.1:8545,https://rpc.pulsechain.com`,
       );
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") {
@@ -192,7 +192,7 @@ export function parseRpcUrlList(raw: string | undefined): string[] {
  * Build ordered RPC list:
  * 1. URLs from PULSECHAIN_RPC_URLS (or testnet list when applicable)
  * 2. Prepend PULSECHAIN_RPC_URL if set and not already first
- * 3. If still empty → network defaults (mainnet g4mm4+public, or testnet g4mm4)
+ * 3. If still empty → network defaults (mainnet public list, or official testnet RPC)
  *
  * Deduplicates case-sensitively after normalization while preserving order.
  */

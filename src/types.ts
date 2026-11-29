@@ -20,7 +20,7 @@ export type ToolProfile = "slim" | "full";
 
 export interface AppConfig {
   /**
-   * Ordered RPC endpoints (local → LAN → g4mm4 → public when user-configured).
+   * Ordered RPC endpoints (local → LAN → public when user-configured).
    * At least one entry. Failover tries in this order.
    */
   rpcUrls: string[];

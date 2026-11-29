@@ -1,7 +1,7 @@
 /**
  * Multi-RPC failover for PulseChain.
  *
- * Tries endpoints in configured order (local → LAN → g4mm4 → public).
+ * Tries endpoints in configured order (local → LAN → public).
  * On each request, cool-down endpoints are skipped (then tried last only if
  * every endpoint is cooling down). Tracks active URL and health for status tools.
  */
@@ -276,7 +276,7 @@ export function getRpcStatusSnapshot(options: {
     summary,
     checkedAt: new Date(t).toISOString(),
     priorityNote:
-      "primaryRpcUrl = configured first-priority endpoint (list order only; not auto-selected by latency). activeRpcUrl = last endpoint that successfully answered a request or probe — not sticky and not a permanent primary; probe=true can leave active on the last probed URL even when traffic would prefer an earlier healthy node. Requests always try RPCs in configured list order (put local/LAN first), skipping cooldown endpoints. Failed endpoints cool down briefly then return to the pool. Defaults: canonical PublicNode → g4mm4 → official → legacy PublicNode host → PulseChainStats.",
+      "primaryRpcUrl = configured first-priority endpoint (list order only; not auto-selected by latency). activeRpcUrl = last endpoint that successfully answered a request or probe — not sticky and not a permanent primary; probe=true can leave active on the last probed URL even when traffic would prefer an earlier healthy node. Requests always try RPCs in configured list order (put local/LAN first), skipping cooldown endpoints. Failed endpoints cool down briefly then return to the pool. Defaults: canonical PublicNode → official rpc.pulsechain.com → legacy PublicNode host → PulseChainStats.",
   };
 }
 

@@ -72,7 +72,7 @@ describe("v0.1.2 polish", () => {
     expect(killed.reasons.some((r) => /kill/i.test(r))).toBe(true);
   });
 
-  it("default is research-only; wallets on requires ENABLED=true; multi RPC includes g4mm4", () => {
+  it("default is research-only; wallets on requires ENABLED=true; multi RPC includes official RPC", () => {
     const implicit = loadConfig({
       AGENT_WALLET_MASTER_KEY: "d".repeat(64),
     });
@@ -84,7 +84,8 @@ describe("v0.1.2 polish", () => {
     });
     expect(on.agentWalletEnabled).toBe(true);
     expect(on.rpcUrls.length).toBeGreaterThanOrEqual(2);
-    expect(on.rpcUrls.some((u) => u.includes("g4mm4"))).toBe(true);
+    expect(on.rpcUrls).toContain("https://rpc.pulsechain.com");
+    expect(on.rpcUrls.some((u) => u.toLowerCase().includes("g4mm4"))).toBe(false);
 
     const off = loadConfig({ AGENT_WALLET_ENABLED: "false" });
     expect(off.agentWalletEnabled).toBe(false);

@@ -171,10 +171,10 @@ describe("get_rpc_health tool registration", () => {
     };
     const cfg = testAppConfig({
       rpcUrls: [
-        "https://rpc-pulsechain.g4mm4.io",
         "https://rpc.pulsechain.com",
+        "https://pulsechain-rpc.publicnode.com",
       ],
-      rpcUrl: "https://rpc-pulsechain.g4mm4.io",
+      rpcUrl: "https://rpc.pulsechain.com",
     });
     resetToolRegistry();
     registerHealthTools(server as never, cfg);

@@ -7,7 +7,7 @@ Security / wallets: [SECURITY.md](SECURITY.md) (essentials) · [SECURITY_DEEP.md
 
 ## Multi-RPC
 
-Ordered failover. Put preferred URL first: local → LAN → canonical PublicNode → g4mm4 → official → legacy PublicNode host → PulseChainStats.
+Ordered failover. Put preferred URL first: local → LAN → canonical PublicNode → official `rpc.pulsechain.com` → legacy PublicNode host → PulseChainStats.
 
 1. Requests try RPCs in list order.  
 2. On timeout / connection / HTTP 429·5xx / transport failure → next URL.  
@@ -19,14 +19,18 @@ Ordered failover. Put preferred URL first: local → LAN → canonical PublicNod
 | `primaryRpcUrl` | First URL in configured list — not auto-picked by latency |
 | `activeRpcUrl` | Last success/probe — **not sticky**; does not reorder failover |
 
-**Defaults (mainnet 369)** when unset: `pulsechain-rpc.publicnode.com` → g4mm4 → `rpc.pulsechain.com` → `pulsechain.publicnode.com` → `rpc.pulsechainstats.com`.
+**Defaults (mainnet 369)** when unset: `pulsechain-rpc.publicnode.com` → `rpc.pulsechain.com` → `pulsechain.publicnode.com` → `rpc.pulsechainstats.com`.
+
+**Defaults (testnet 943)** when unset: `rpc.v4.testnet.pulsechain.com`.
+
+If an existing `PULSECHAIN_RPC_URLS` value still lists an endpoint that no longer answers, delete that URL. The official execution RPC is `https://rpc.pulsechain.com` on mainnet and `https://rpc.v4.testnet.pulsechain.com` on testnet.
 
 ```bash
 # Local + public
-PULSECHAIN_RPC_URLS=http://127.0.0.1:8545,https://pulsechain-rpc.publicnode.com,https://rpc-pulsechain.g4mm4.io,https://rpc.pulsechain.com,https://pulsechain.publicnode.com,https://rpc.pulsechainstats.com
+PULSECHAIN_RPC_URLS=http://127.0.0.1:8545,https://pulsechain-rpc.publicnode.com,https://rpc.pulsechain.com,https://pulsechain.publicnode.com,https://rpc.pulsechainstats.com
 
 # Public only
-PULSECHAIN_RPC_URLS=https://pulsechain-rpc.publicnode.com,https://rpc-pulsechain.g4mm4.io,https://rpc.pulsechain.com,https://pulsechain.publicnode.com,https://rpc.pulsechainstats.com
+PULSECHAIN_RPC_URLS=https://pulsechain-rpc.publicnode.com,https://rpc.pulsechain.com,https://pulsechain.publicnode.com,https://rpc.pulsechainstats.com
 
 # Testnet
 PULSECHAIN_NETWORK=testnet

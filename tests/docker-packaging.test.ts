@@ -207,7 +207,7 @@ describe("docker compose config respects .env.docker (live)", () => {
       }
 
       const sentinel =
-        "http://sentinel-from-env-docker.example:18545,https://rpc-pulsechain.g4mm4.io";
+        "http://sentinel-from-env-docker.example:18545,https://rpc.pulsechain.com";
       try {
         writeFileSync(
           envPath,
@@ -240,7 +240,7 @@ describe("docker compose config respects .env.docker (live)", () => {
         );
         // Must not force the old host-interpolated default when env_file differs
         expect(out).not.toMatch(
-          /PULSECHAIN_RPC_URLS:.*host\.docker\.internal:8545,https:\/\/rpc-pulsechain\.g4mm4\.io,https:\/\/rpc\.pulsechain\.com/,
+          /PULSECHAIN_RPC_URLS:.*host\.docker\.internal:8545,https:\/\/pulsechain-rpc\.publicnode\.com,https:\/\/rpc\.pulsechain\.com/,
         );
       } finally {
         if (hadEnv) {

@@ -20,14 +20,14 @@ export const PULSECHAIN_NATIVE_DECIMALS = 18 as const;
  * Default ordered mainnet RPC list.
  * Canonical PublicNode (`pulsechain-rpc.publicnode.com`) is first: OpenChainBench
  * measured it as the fastest keyless endpoint, and it answers `eth_chainId` 369.
- * The older `pulsechain.publicnode.com` host also answers chain id 369, so it
- * stays as a later fallback. g4mm4, the foundation RPC, and PulseChainStats follow.
+ * Official `https://rpc.pulsechain.com` is next. The older
+ * `pulsechain.publicnode.com` host also answers chain id 369, so it stays as a
+ * later fallback. PulseChainStats is last.
  * Users should prepend local (`http://127.0.0.1:8545`) or LAN nodes via
  * `PULSECHAIN_RPC_URLS` / `PULSECHAIN_RPC_URL` — we do not put loopback in the
  * default list (unreachable locals would only add latency on every cold start).
  *
  * PublicNode (canonical): https://pulsechain-rpc.publicnode.com
- * g4mm4.io: https://rpc-pulsechain.g4mm4.io
  * Official: https://rpc.pulsechain.com
  * PublicNode (legacy host): https://pulsechain.publicnode.com
  * PulseChainStats: https://rpc.pulsechainstats.com
@@ -37,10 +37,11 @@ export const CANONICAL_PUBLICNODE_RPC_URL =
 export const LEGACY_PUBLICNODE_RPC_URL =
   "https://pulsechain.publicnode.com" as const;
 
+export const OFFICIAL_RPC_URL = "https://rpc.pulsechain.com" as const;
+
 export const DEFAULT_RPC_URLS = [
   CANONICAL_PUBLICNODE_RPC_URL,
-  "https://rpc-pulsechain.g4mm4.io",
-  "https://rpc.pulsechain.com",
+  OFFICIAL_RPC_URL,
   LEGACY_PUBLICNODE_RPC_URL,
   "https://rpc.pulsechainstats.com",
 ] as const;
@@ -52,23 +53,13 @@ export const DEFAULT_RPC_URL = DEFAULT_RPC_URLS[0];
 export const PULSECHAIN_TESTNET_CHAIN_ID = 943 as const;
 
 /**
- * Default testnet RPC endpoints (chain id 943). Optional; not used unless
+ * Default testnet RPC endpoint (chain id 943). Optional; not used unless
  * PULSECHAIN_NETWORK=testnet or PULSECHAIN_TESTNET_RPC_URLS is set.
  */
-export const DEFAULT_TESTNET_RPC_URLS = [
-  "https://rpc-testnet-pulsechain.g4mm4.io",
-  "https://rpc.v4.testnet.pulsechain.com",
-] as const;
+export const OFFICIAL_TESTNET_RPC_URL =
+  "https://rpc.v4.testnet.pulsechain.com" as const;
 
-/**
- * Optional later: Beacon API bases (not used by this server yet).
- * - https://rpc-pulsechain.g4mm4.io/beacon-api/
- * - https://rpc-testnet-pulsechain.g4mm4.io/beacon-api/
- */
-export const G4MM4_BEACON_API_MAINNET =
-  "https://rpc-pulsechain.g4mm4.io/beacon-api/" as const;
-export const G4MM4_BEACON_API_TESTNET =
-  "https://rpc-testnet-pulsechain.g4mm4.io/beacon-api/" as const;
+export const DEFAULT_TESTNET_RPC_URLS = [OFFICIAL_TESTNET_RPC_URL] as const;
 
 /** Temporary cooldown after a failed RPC (ms) before retrying that URL */
 export const RPC_UNHEALTHY_COOLDOWN_MS = 30_000;

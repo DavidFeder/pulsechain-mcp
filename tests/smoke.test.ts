@@ -1,6 +1,7 @@
 /**
  * Smoke tests: server boots and registers tools without live network.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
 import {
@@ -15,6 +16,7 @@ import {
   DEFAULT_PULSEX_SUBGRAPH_V2,
   DEFAULT_RPC_URL,
   DEFAULT_RPC_URLS,
+  DEFAULT_TESTNET_RPC_URLS,
 } from "../src/constants.js";
 import type { AppConfig } from "../src/types.js";
 import {
@@ -728,10 +730,31 @@ describe("smoke: resources independence (no live network)", () => {
   it("defaults point only at public PulseChain infrastructure hosts", () => {
     expect(DEFAULT_RPC_URL).toBe("https://pulsechain-rpc.publicnode.com");
     expect(DEFAULT_RPC_URLS[0]).toBe("https://pulsechain-rpc.publicnode.com");
-    expect(DEFAULT_RPC_URLS).toContain("https://rpc-pulsechain.g4mm4.io");
-    expect(DEFAULT_RPC_URLS).toContain("https://rpc.pulsechain.com");
+    expect(DEFAULT_RPC_URLS[1]).toBe("https://rpc.pulsechain.com");
     expect(DEFAULT_RPC_URLS).toContain("https://pulsechain.publicnode.com");
     expect(DEFAULT_RPC_URLS).toContain("https://rpc.pulsechainstats.com");
+    expect(DEFAULT_RPC_URLS.join(" ").toLowerCase()).not.toContain("g4mm4");
+    expect(DEFAULT_TESTNET_RPC_URLS).toEqual([
+      "https://rpc.v4.testnet.pulsechain.com",
+    ]);
+    for (const rel of [
+      "examples/cursor_mcp_config.json",
+      "examples/claude_desktop_config.json",
+      "examples/grok_mcp_config.toml",
+      "examples/codex_mcp_config.toml",
+      "scripts/lib/install-for-host-core.mjs",
+      "src/constants.ts",
+      "src/config.ts",
+      "src/data/multiRpc.ts",
+      "src/types.ts",
+      ".env.example",
+      ".env.docker.example",
+      ".env.lab.example",
+      ".env.wallet.example",
+      "docs/OPERATOR.md",
+    ]) {
+      expect(readFileSync(rel, "utf8").toLowerCase(), rel).not.toContain("g4mm4");
+    }
     expect(DEFAULT_RPC_URLS.indexOf("https://pulsechain-rpc.publicnode.com")).toBeLessThan(
       DEFAULT_RPC_URLS.indexOf("https://pulsechain.publicnode.com"),
     );
@@ -758,8 +781,8 @@ describe("smoke: resources independence (no live network)", () => {
       rpcUrl: "http://127.0.0.1:8545",
       rpcUrls: [
         "http://127.0.0.1:8545",
-        "https://rpc-pulsechain.g4mm4.io",
         "https://rpc.pulsechain.com",
+        "https://pulsechain-rpc.publicnode.com",
       ],
     };
     registerResources(server as never, multi);
@@ -772,7 +795,8 @@ describe("smoke: resources independence (no live network)", () => {
       activeRpcUrl: string | null;
     };
     expect(body.primaryRpcUrl).toBe("http://127.0.0.1:8545");
-    expect(body.rpcUrls).toContain("https://rpc-pulsechain.g4mm4.io");
+    expect(body.rpcUrls).toContain("https://rpc.pulsechain.com");
+    expect(body.rpcUrls.join(" ").toLowerCase()).not.toContain("g4mm4");
     expect(body.rpcUrls[0]).toBe("http://127.0.0.1:8545");
   });
 });

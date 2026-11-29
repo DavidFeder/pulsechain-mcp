@@ -42,12 +42,12 @@ afterEach(() => {
 describe("parseRpcUrlList / resolveRpcUrls", () => {
   it("parses comma and newline separated lists", () => {
     const urls = parseRpcUrlList(
-      "http://127.0.0.1:8545, https://rpc-pulsechain.g4mm4.io\nhttps://rpc.pulsechain.com",
+      "http://127.0.0.1:8545, https://rpc.pulsechain.com\nhttps://pulsechain-rpc.publicnode.com",
     );
     expect(urls).toEqual([
       "http://127.0.0.1:8545",
-      "https://rpc-pulsechain.g4mm4.io",
       "https://rpc.pulsechain.com",
+      "https://pulsechain-rpc.publicnode.com",
     ]);
   });
 
@@ -59,23 +59,21 @@ describe("parseRpcUrlList / resolveRpcUrls", () => {
     const urls = resolveRpcUrls({});
     expect(urls).toEqual([...DEFAULT_RPC_URLS]);
     expect(urls[0]).toBe(DEFAULT_RPC_URL);
-    expect(urls).toContain("https://rpc-pulsechain.g4mm4.io");
     expect(urls).toContain("https://rpc.pulsechain.com");
     expect(urls).toContain("https://pulsechain-rpc.publicnode.com");
     expect(urls).toContain("https://pulsechain.publicnode.com");
     expect(urls).toContain("https://rpc.pulsechainstats.com");
+    expect(urls.join(" ").toLowerCase()).not.toContain("g4mm4");
   });
 
-  it("orders canonical PublicNode first and PulseChainStats last", () => {
+  it("orders canonical PublicNode first, official second, and PulseChainStats last", () => {
     const urls = [...DEFAULT_RPC_URLS];
     const canonical = urls.indexOf("https://pulsechain-rpc.publicnode.com");
-    const g4 = urls.indexOf("https://rpc-pulsechain.g4mm4.io");
     const official = urls.indexOf("https://rpc.pulsechain.com");
     const legacyPublic = urls.indexOf("https://pulsechain.publicnode.com");
     const pcs = urls.indexOf("https://rpc.pulsechainstats.com");
     expect(canonical).toBe(0);
-    expect(g4).toBeGreaterThan(canonical);
-    expect(official).toBeGreaterThan(g4);
+    expect(official).toBe(1);
     expect(legacyPublic).toBeGreaterThan(official);
     expect(pcs).toBeGreaterThan(legacyPublic);
     expect(pcs).toBe(urls.length - 1);
@@ -92,10 +90,10 @@ describe("parseRpcUrlList / resolveRpcUrls", () => {
     const urls = resolveRpcUrls({
       rpcUrlSingle: "http://127.0.0.1:8545",
       rpcUrlsRaw:
-        "https://rpc-pulsechain.g4mm4.io,https://rpc.pulsechain.com",
+        "https://rpc.pulsechain.com,https://pulsechain-rpc.publicnode.com",
     });
     expect(urls[0]).toBe("http://127.0.0.1:8545");
-    expect(urls).toContain("https://rpc-pulsechain.g4mm4.io");
+    expect(urls).toContain("https://rpc.pulsechain.com");
     expect(urls).toHaveLength(3);
   });
 
@@ -110,9 +108,10 @@ describe("parseRpcUrlList / resolveRpcUrls", () => {
     ]);
   });
 
-  it("testnet defaults to g4mm4 testnet when unset", () => {
+  it("testnet defaults to the official v4 RPC when unset", () => {
     const urls = resolveRpcUrls({ network: "testnet" });
     expect(urls).toEqual([...DEFAULT_TESTNET_RPC_URLS]);
+    expect(urls).toEqual(["https://rpc.v4.testnet.pulsechain.com"]);
   });
 });
 
@@ -137,11 +136,11 @@ describe("loadConfig multi-RPC", () => {
     const cfg = loadConfig({
       AGENT_WALLET_ENABLED: "false",
       PULSECHAIN_RPC_URLS:
-        "http://127.0.0.1:8545,http://192.168.1.50:8545,https://rpc-pulsechain.g4mm4.io",
+        "http://127.0.0.1:8545,http://192.168.1.50:8545,https://rpc.pulsechain.com",
     });
     expect(cfg.rpcUrls[0]).toBe("http://127.0.0.1:8545");
     expect(cfg.rpcUrls[1]).toBe("http://192.168.1.50:8545");
-    expect(cfg.rpcUrls[2]).toBe("https://rpc-pulsechain.g4mm4.io");
+    expect(cfg.rpcUrls[2]).toBe("https://rpc.pulsechain.com");
     expect(cfg.rpcUrl).toBe("http://127.0.0.1:8545");
   });
 
@@ -149,12 +148,13 @@ describe("loadConfig multi-RPC", () => {
     const cfg = loadConfig({
       AGENT_WALLET_ENABLED: "false",
       PULSECHAIN_RPC_URL: "http://192.168.1.10:8545",
-      PULSECHAIN_RPC_URLS: "https://rpc-pulsechain.g4mm4.io,https://rpc.pulsechain.com",
+      PULSECHAIN_RPC_URLS:
+        "https://rpc.pulsechain.com,https://pulsechain-rpc.publicnode.com",
     });
     expect(cfg.rpcUrls).toEqual([
       "http://192.168.1.10:8545",
-      "https://rpc-pulsechain.g4mm4.io",
       "https://rpc.pulsechain.com",
+      "https://pulsechain-rpc.publicnode.com",
     ]);
   });
 });
@@ -271,7 +271,7 @@ describe("getPublicClient multi-RPC failover (shipped transport)", () => {
     const cfg = testAppConfig({
       rpcUrls: [
         "http://127.0.0.1:8545",
-        "https://rpc-pulsechain.g4mm4.io",
+        "https://rpc.pulsechain.com",
       ],
       rpcUrl: "http://127.0.0.1:8545",
     });
