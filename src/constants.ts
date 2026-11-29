@@ -18,17 +18,18 @@ export const PULSECHAIN_NATIVE_DECIMALS = 18 as const;
 
 /**
  * Default ordered mainnet RPC list.
- * Canonical PublicNode (`pulsechain-rpc.publicnode.com`) is first: OpenChainBench
- * measured it as the fastest keyless endpoint, and it answers `eth_chainId` 369.
- * Official `https://rpc.pulsechain.com` is next. The older
- * `pulsechain.publicnode.com` host also answers chain id 369, so it stays as a
- * later fallback. PulseChainStats is last.
+ * Official `https://rpc.pulsechain.com` is first. It is the PulseChain
+ * execution endpoint and answers `eth_chainId` 369.
+ * Canonical PublicNode (`pulsechain-rpc.publicnode.com`) is the next failover.
+ * OpenChainBench measured it as a fast keyless endpoint, and it answers chain
+ * id 369. The older `pulsechain.publicnode.com` host also answers chain id 369,
+ * so it stays as a later fallback. PulseChainStats is last.
  * Users should prepend local (`http://127.0.0.1:8545`) or LAN nodes via
  * `PULSECHAIN_RPC_URLS` / `PULSECHAIN_RPC_URL` — we do not put loopback in the
  * default list (unreachable locals would only add latency on every cold start).
  *
- * PublicNode (canonical): https://pulsechain-rpc.publicnode.com
  * Official: https://rpc.pulsechain.com
+ * PublicNode (canonical): https://pulsechain-rpc.publicnode.com
  * PublicNode (legacy host): https://pulsechain.publicnode.com
  * PulseChainStats: https://rpc.pulsechainstats.com
  */
@@ -40,8 +41,8 @@ export const LEGACY_PUBLICNODE_RPC_URL =
 export const OFFICIAL_RPC_URL = "https://rpc.pulsechain.com" as const;
 
 export const DEFAULT_RPC_URLS = [
-  CANONICAL_PUBLICNODE_RPC_URL,
   OFFICIAL_RPC_URL,
+  CANONICAL_PUBLICNODE_RPC_URL,
   LEGACY_PUBLICNODE_RPC_URL,
   "https://rpc.pulsechainstats.com",
 ] as const;

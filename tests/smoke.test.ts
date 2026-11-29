@@ -728,9 +728,9 @@ describe("smoke: resources independence (no live network)", () => {
   });
 
   it("defaults point only at public PulseChain infrastructure hosts", () => {
-    expect(DEFAULT_RPC_URL).toBe("https://pulsechain-rpc.publicnode.com");
-    expect(DEFAULT_RPC_URLS[0]).toBe("https://pulsechain-rpc.publicnode.com");
-    expect(DEFAULT_RPC_URLS[1]).toBe("https://rpc.pulsechain.com");
+    expect(DEFAULT_RPC_URL).toBe("https://rpc.pulsechain.com");
+    expect(DEFAULT_RPC_URLS[0]).toBe("https://rpc.pulsechain.com");
+    expect(DEFAULT_RPC_URLS[1]).toBe("https://pulsechain-rpc.publicnode.com");
     expect(DEFAULT_RPC_URLS).toContain("https://pulsechain.publicnode.com");
     expect(DEFAULT_RPC_URLS).toContain("https://rpc.pulsechainstats.com");
     expect(DEFAULT_RPC_URLS.join(" ").toLowerCase()).not.toContain("g4mm4");
@@ -753,8 +753,15 @@ describe("smoke: resources independence (no live network)", () => {
       ".env.wallet.example",
       "docs/OPERATOR.md",
     ]) {
-      expect(readFileSync(rel, "utf8").toLowerCase(), rel).not.toContain("g4mm4");
+      const text = readFileSync(rel, "utf8");
+      expect(text.toLowerCase(), rel).not.toContain("g4mm4");
+      expect(text, rel).not.toContain(
+        "https://pulsechain-rpc.publicnode.com,https://rpc.pulsechain.com",
+      );
     }
+    expect(DEFAULT_RPC_URLS.indexOf("https://rpc.pulsechain.com")).toBeLessThan(
+      DEFAULT_RPC_URLS.indexOf("https://pulsechain-rpc.publicnode.com"),
+    );
     expect(DEFAULT_RPC_URLS.indexOf("https://pulsechain-rpc.publicnode.com")).toBeLessThan(
       DEFAULT_RPC_URLS.indexOf("https://pulsechain.publicnode.com"),
     );

@@ -66,15 +66,15 @@ describe("parseRpcUrlList / resolveRpcUrls", () => {
     expect(urls.join(" ").toLowerCase()).not.toContain("g4mm4");
   });
 
-  it("orders canonical PublicNode first, official second, and PulseChainStats last", () => {
+  it("orders official RPC first, canonical PublicNode second, and PulseChainStats last", () => {
     const urls = [...DEFAULT_RPC_URLS];
     const canonical = urls.indexOf("https://pulsechain-rpc.publicnode.com");
     const official = urls.indexOf("https://rpc.pulsechain.com");
     const legacyPublic = urls.indexOf("https://pulsechain.publicnode.com");
     const pcs = urls.indexOf("https://rpc.pulsechainstats.com");
-    expect(canonical).toBe(0);
-    expect(official).toBe(1);
-    expect(legacyPublic).toBeGreaterThan(official);
+    expect(official).toBe(0);
+    expect(canonical).toBe(1);
+    expect(legacyPublic).toBeGreaterThan(canonical);
     expect(pcs).toBeGreaterThan(legacyPublic);
     expect(pcs).toBe(urls.length - 1);
   });
