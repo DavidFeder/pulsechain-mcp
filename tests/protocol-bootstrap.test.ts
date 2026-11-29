@@ -11,7 +11,12 @@ import {
   createMcpHandler,
 } from "@modelcontextprotocol/server";
 import { createServer } from "../src/server.js";
-import { PROTOCOL_MODE, SERVER_NAME, SERVER_VERSION } from "../src/constants.js";
+import {
+  MAX_TOOL_INPUT_ELEMENTS,
+  PROTOCOL_MODE,
+  SERVER_NAME,
+  SERVER_VERSION,
+} from "../src/constants.js";
 import { resetToolRegistry } from "../src/tools/define.js";
 import { readClientRequestMeta } from "../src/utils/requestMeta.js";
 import type { AppConfig } from "../src/types.js";
@@ -65,9 +70,12 @@ async function mcpRpc(
   if (modern) {
     headers["MCP-Protocol-Version"] = "2026-07-28";
     headers["Mcp-Method"] = method;
-    headers["Mcp-Name"] = method.includes("/")
-      ? method.split("/").pop()!
-      : method;
+    headers["Mcp-Name"] =
+      method === "tools/call" && typeof params.name === "string"
+        ? params.name
+        : method.includes("/")
+          ? method.split("/").pop()!
+          : method;
   }
 
   const res = await handler.fetch(
@@ -108,7 +116,7 @@ describe("protocol bootstrap: dual-era createMcpHandler", () => {
     expect(PROTOCOL_MODE).toBe("dual:2026-07-28+2025-11-25");
   });
 
-  it("pins MCP TypeScript SDK to exact stable 2.0.0 (not beta)", async () => {
+  it("pins MCP TypeScript SDK to exact stable 2.4.0 / node 2.1.2 (not beta)", async () => {
     const { readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const root = process.cwd();
@@ -116,24 +124,42 @@ describe("protocol bootstrap: dual-era createMcpHandler", () => {
       dependencies: Record<string, string>;
       devDependencies: Record<string, string>;
     };
-    expect(pkg.dependencies["@modelcontextprotocol/server"]).toBe("2.0.0");
-    expect(pkg.dependencies["@modelcontextprotocol/node"]).toBe("2.0.0");
-    expect(pkg.devDependencies["@modelcontextprotocol/codemod"]).toBe("2.0.0");
+    expect(pkg.dependencies["@modelcontextprotocol/server"]).toBe("2.4.0");
+    expect(pkg.dependencies["@modelcontextprotocol/node"]).toBe("2.1.2");
+    expect(pkg.devDependencies["@modelcontextprotocol/codemod"]).toBe("2.4.0");
     expect(pkg.dependencies["@modelcontextprotocol/server"]).not.toMatch(/beta|alpha|rc/i);
+    expect(pkg.dependencies["@modelcontextprotocol/node"]).not.toMatch(/beta|alpha|rc/i);
     // Prove the installed package is loadable and exports dual-era handlers used by the app
     expect(typeof createMcpHandler).toBe("function");
     const lock = JSON.parse(
       readFileSync(join(root, "package-lock.json"), "utf8"),
     ) as { packages: Record<string, { version?: string }> };
     expect(lock.packages["node_modules/@modelcontextprotocol/server"]?.version).toBe(
-      "2.0.0",
+      "2.4.0",
     );
     expect(lock.packages["node_modules/@modelcontextprotocol/node"]?.version).toBe(
-      "2.0.0",
+      "2.1.2",
     );
     expect(lock.packages["node_modules/@modelcontextprotocol/core"]?.version).toBe(
-      "2.0.0",
+      "2.4.0",
     );
+    expect(lock.packages["node_modules/zod"]?.version).toBe("4.6.7");
+    expect(lock.packages["node_modules/hono"]?.version).toBe("4.13.23");
+    expect(lock.packages["node_modules/@hono/node-server"]?.version).toBe("2.1.11");
+  });
+
+  it("rejects a tool call whose arguments exceed maxToolInputElements", async () => {
+    const handler = createMcpHandler(() => createServer(smokeConfig), {
+      legacy: "stateless",
+    });
+    const { status, body } = await mcpRpc(handler, "tools/call", {
+      name: "pulsechain_health",
+      arguments: { pad: Array.from({ length: MAX_TOOL_INPUT_ELEMENTS }, () => 0) },
+    });
+    const text = JSON.stringify(body);
+    expect(status).toBeGreaterThanOrEqual(200);
+    expect(text).toMatch(/10,?000|maximum/i);
+    expect(text).not.toMatch(/"ok":true/);
   });
 
   it("answers server/discover with tools+resources capabilities and serverInfo _meta", async () => {

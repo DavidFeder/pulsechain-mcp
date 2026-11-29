@@ -113,12 +113,12 @@ Containers default to **research-only** (`AGENT_WALLET_ENABLED=false`) so the im
 One container → one unique volume/dir. Never share with another writer. Never bake `AGENT_WALLET_MASTER_KEY` into the image.
 
 ```bash
-docker build -t pulsechain-mcp:1.0.13 .
-docker run --rm -it -e AGENT_WALLET_ENABLED=false pulsechain-mcp:1.0.13
+docker build -t pulsechain-mcp:1.0.14 .
+docker run --rm -it -e AGENT_WALLET_ENABLED=false pulsechain-mcp:1.0.14
 ```
 
 ---
 
 ## Optional Streamable HTTP (local only)
 
-Set `HTTP_TRANSPORT_PORT` only when **not** using stdio agent hosts. Serves `/mcp` + `GET /health` on `127.0.0.1`. `AGENT_WALLET_MRTR_SECRET` is unused for wallet writes; HTTP + wallets does not require it. If set, ≥32 bytes UTF-8. Do not reuse `AGENT_WALLET_MASTER_KEY`. Shared `AGENT_WALLET_DIR` is still not multi-writer-safe.
+Set `HTTP_TRANSPORT_PORT` only when **not** using stdio agent hosts. Serves `/mcp` + `GET /health` on `127.0.0.1`. Request bodies over 4 MiB and JSON-RPC batches over 100 messages are refused. A tool call whose arguments contain more than 10,000 array elements and object members combined is refused before schema validation. `AGENT_WALLET_MRTR_SECRET` is unused for wallet writes; HTTP + wallets does not require it. If set, ≥32 bytes UTF-8. Do not reuse `AGENT_WALLET_MASTER_KEY`. Shared `AGENT_WALLET_DIR` is still not multi-writer-safe.

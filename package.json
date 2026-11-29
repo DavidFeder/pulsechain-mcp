@@ -1,6 +1,6 @@
 {
   "name": "pulsechain-mcp",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "PulseChain MCP server for AI agents and local encrypted wallets",
   "type": "module",
   "main": "dist/index.js",
@@ -59,16 +59,18 @@
   },
   "homepage": "https://github.com/DavidFeder/pulsechain-mcp#readme",
   "dependencies": {
-    "@modelcontextprotocol/node": "2.0.0",
-    "@modelcontextprotocol/server": "2.0.0",
+    "@hono/node-server": "2.1.11",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
     "graphql": "^16.11.0",
     "graphql-request": "^7.2.0",
+    "hono": "4.13.23",
     "viem": "^2.31.0",
-    "zod": "^4.2.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@modelcontextprotocol/codemod": "2.0.0",
+    "@modelcontextprotocol/codemod": "2.4.0",
     "@types/node": "^22.15.32",
     "@vitest/coverage-v8": "^3.2.4",
     "eslint": "^10.9.1",
