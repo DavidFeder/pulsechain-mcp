@@ -785,6 +785,7 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     expect(price.chainId).toBe(1);
     expect(price.price_usd).toBe(0.004);
     expect(price.price_pls).toBeNull();
+    expect(price.txns_h24).toBeNull();
     expect(price.signing).toBe(false);
     const liquidity = await ethTokenLiquidity(loadConfig({}), HEX, 10);
     expect(liquidity.pair_count).toBe(2);

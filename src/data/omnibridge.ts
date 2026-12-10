@@ -84,6 +84,7 @@ const MEDIATOR_ABI = parseAbi([
   "function maxGasPerTx() view returns (uint256)",
   "function requiredSignatures() view returns (uint256)",
   "function requestGasLimit() view returns (uint256)",
+  "function requestGasLimit(address) view returns (uint256)",
   "function feeManagerContract() view returns (address)",
   "function feeManager() view returns (address)",
   "function gasLimitManager() view returns (address)",
@@ -108,6 +109,10 @@ const MEDIATOR_ABI = parseAbi([
   "function affirmationsSigned(bytes32) view returns (bool)",
   "function messagesSigned(bytes32) view returns (bool)",
   "function messageFixed(bytes32) view returns (bool)",
+  "function transactionHash(bytes32) view returns (bytes32)",
+  "function messageSender() view returns (address)",
+  "function messageSourceChainId() view returns (uint256)",
+  "function nativeTokenAddress(address) view returns (address)",
   "function messageId() view returns (bytes32)",
   "function owner() view returns (address)",
   "function validatorCount() view returns (uint256)",
@@ -264,6 +269,10 @@ export interface MediatorStatus {
     bridgeInterfacesVersion: string | null;
     /** AMB decimalShift() with no arguments. Not the per-token mediator shift. */
     decimalShift: string | null;
+    /** In-flight execution context. Null when idle, zero, or the view is absent. Not a historical sender. */
+    messageSender: Address | null;
+    /** In-flight source chain. Null when the view is absent. Not a historical chain id. */
+    messageSourceChainId: string | null;
     validators: AmbValidatorSet | null;
     note: string;
   };
@@ -531,6 +540,14 @@ async function readAmb(client: PublicClient, bridge: Address) {
   );
   // No-arg AMB decimalShift(). The per-token shift is a different view.
   const decimalShift = await tryView<bigint>(client, bridge, "decimalShift");
+  const messageSender = nonZero(
+    await tryView<Address>(client, bridge, "messageSender"),
+  );
+  const messageSourceChainId = await tryView<bigint>(
+    client,
+    bridge,
+    "messageSourceChainId",
+  );
   const validators = validator ? await readValidators(client, validator) : null;
   return {
     address: bridge,
@@ -547,8 +564,10 @@ async function readAmb(client: PublicClient, bridge: Address) {
     bridgeMode: bridgeMode ?? null,
     bridgeInterfacesVersion: formatBridgeVersion(bridgeInterfaces),
     decimalShift: decimalShift?.toString() ?? null,
+    messageSender,
+    messageSourceChainId: messageSourceChainId?.toString() ?? null,
     validators,
-    note: "Public AMB views on the mediator bridgeContract, including the validator set, bridge mode, and the source and destination chain ids. The decimal shift is the AMB global view, not the per-token mediator shift. Not a relay and not a transaction.",
+    note: "Public AMB views on the mediator bridgeContract, including the validator set, bridge mode, and the source and destination chain ids. The decimal shift is the AMB global view, not the per-token mediator shift. messageSender and messageSourceChainId are the in-flight execution context, not a historical sender. Not a relay and not a transaction.",
   };
 }
 
@@ -632,6 +651,8 @@ export interface BridgeMessageStatus {
   messagesSigned: boolean | null;
   /** messageFixed(bytes32) on the mediator, not the AMB. */
   messageFixed: boolean | null;
+  /** transactionHash(bytes32) on the AMB. Null when the word is zero or the view is absent. */
+  transactionHash: Hex | null;
   note: string;
 }
 
@@ -678,6 +699,9 @@ async function readMessageStatus(
   const messageFixed = await tryView<boolean>(client, spec.address, "messageFixed", [
     messageId,
   ]);
+  const transactionHash = nonZeroWord(
+    await tryView<Hex>(client, bridge, "transactionHash", [messageId]),
+  );
   const storedByteLength = hexByteLength(stored);
   const hasStored = storedByteLength !== null;
   const status =
@@ -699,6 +723,7 @@ async function readMessageStatus(
     affirmationsSigned: affirmationsSigned ?? null,
     messagesSigned: messagesSigned ?? null,
     messageFixed: messageFixed ?? null,
+    transactionHash,
     note:
       status === "failed"
         ? "AMB records this id as a failed message. messageHash is a public view. This read does not relay or retry it."
@@ -821,6 +846,7 @@ function unavailableMessage(
     affirmationsSigned: null,
     messagesSigned: null,
     messageFixed: null,
+    transactionHash: null,
     note,
   };
 }
@@ -960,6 +986,9 @@ async function readLimits(
     [token],
   );
   const shift = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "decimalShift", [token]);
+  const tokenGas = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "requestGasLimit", [
+    token,
+  ]);
   let spent = await tryView<bigint>(
     client,
     HOME_TOKEN_MEDIATOR,
@@ -1013,6 +1042,7 @@ async function readLimits(
     executionMax === undefined &&
     registered === undefined &&
     shift === undefined &&
+    tokenGas === undefined &&
     spent === undefined &&
     executed === undefined &&
     day === undefined &&
@@ -1032,6 +1062,7 @@ async function readLimits(
     maxAvailablePerTx: maxAvailable?.toString() ?? null,
     executionMaxPerTx: executionMax?.toString() ?? null,
     decimalShift: shift?.toString() ?? null,
+    tokenRequestGasLimit: tokenGas?.toString() ?? null,
     totalSpentPerDay: spent?.toString() ?? null,
     totalExecutedPerDay: executed?.toString() ?? null,
     currentDay: day?.toString() ?? null,
@@ -1040,7 +1071,7 @@ async function readLimits(
     withinExecutionLimit: withinExecution ?? null,
     dailyRemaining: remaining(daily, spent),
     executionRemaining: remaining(execution, executed),
-    note: "Contract views on the PulseChain token mediator. Remaining amounts are limit minus spent or executed for the current mediator day. When a 1-arg totalSpentPerDay or totalExecutedPerDay view is absent and getCurrentDay() answered, the 2-arg view is used for that day. A missing view stays null. executionMaxPerTx is the per-transaction execution cap, separate from maxPerTx. Not a fee quote, relay, or transaction. maxAvailablePerTx is the mediator's own view, separate from maxPerTx and from dailyRemaining, and is not a fee quote, relay, or transaction.",
+    note: "Contract views on the PulseChain token mediator. Remaining amounts are limit minus spent or executed for the current mediator day. When a 1-arg totalSpentPerDay or totalExecutedPerDay view is absent and getCurrentDay() answered, the 2-arg view is used for that day. A missing view stays null. executionMaxPerTx is the per-transaction execution cap, separate from maxPerTx. tokenRequestGasLimit is requestGasLimit(token), separate from the no-arg mediator requestGasLimit, and is not a transaction. Not a fee quote, relay, or transaction. maxAvailablePerTx is the mediator's own view, separate from maxPerTx and from dailyRemaining, and is not a fee quote, relay, or transaction.",
   };
 }
 
@@ -1090,10 +1121,10 @@ async function readTokenFees(client: PublicClient, token: Address) {
 }
 
 const REGISTRATION_NOTE =
-  "Home mediator bridgedTokenAddress view. It does not replace the resolved PulseChain address. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception.";
+  "Home mediator bridgedTokenAddress and nativeTokenAddress views. nativeTokenAddress does not replace the resolved address. It is the reverse view of the PulseChain token and is not the state-fork copy. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception.";
 
 const ETHEREUM_MEDIATOR_LIMITS_NOTE =
-  "Public views on the Ethereum token mediator. bridgedTokenAddress here is not the PulseChain e* token and is not used as the counterpart. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception. This is not a relay.";
+  "Public views on the Ethereum token mediator. bridgedTokenAddress here is not the PulseChain e* token and is not used as the counterpart. tokenRequestGasLimit is requestGasLimit(token), separate from the no-arg requestGasLimit, and is not a transaction. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception. This is not a relay.";
 
 async function readRegistration(
   client: PublicClient,
@@ -1117,11 +1148,20 @@ async function readRegistration(
       ethereum,
     ]),
   );
+  const nativeToken = nonZero(
+    await tryView<Address>(client, HOME_TOKEN_MEDIATOR, "nativeTokenAddress", [
+      pulsechain,
+    ]),
+  );
   return {
     isRegisteredAsNativeToken: native ?? null,
     isBridgedTokenDeployAcknowledged: acknowledged ?? null,
     bridgedTokenAddress: bridged,
     agreesWithResolved: bridged ? isAddressEqual(bridged, pulsechain) : null,
+    nativeTokenAddress: nativeToken,
+    nativeAgreesWithEthereum: nativeToken
+      ? isAddressEqual(nativeToken, ethereum)
+      : null,
     note: REGISTRATION_NOTE,
   };
 }
@@ -1157,6 +1197,9 @@ async function readEthereumMediatorLimits(config: AppConfig, token: Address) {
     [token],
   );
   const requestGas = await tryView<bigint>(ethClient, mediator, "requestGasLimit");
+  const tokenGas = await tryView<bigint>(ethClient, mediator, "requestGasLimit", [
+    token,
+  ]);
   const bridged = nonZero(
     await tryView<Address>(ethClient, mediator, "bridgedTokenAddress", [token]),
   );
@@ -1176,6 +1219,7 @@ async function readEthereumMediatorLimits(config: AppConfig, token: Address) {
     executionMaxPerTx: executionMax?.toString() ?? null,
     maxAvailablePerTx: maxAvailable?.toString() ?? null,
     requestGasLimit: requestGas?.toString() ?? null,
+    tokenRequestGasLimit: tokenGas?.toString() ?? null,
     bridgedTokenAddress: bridged,
     isRegisteredAsNativeToken: native ?? null,
     note: ETHEREUM_MEDIATOR_LIMITS_NOTE,

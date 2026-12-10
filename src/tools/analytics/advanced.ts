@@ -43,6 +43,11 @@ import {
   ethHolderRank,
   ethWalletBalances,
 } from "./ethereumSurface.js";
+import {
+  ethereumRecentActivity,
+  ethereumSmartMoneyFeed,
+  ethereumWalletRouterTxs,
+} from "./ethereumActivity.js";
 import { ethereumScamAlerts } from "./ethereumRankings.js";
 import { labelSubgraphSwapRow } from "./helpers.js";
 import {
@@ -400,7 +405,10 @@ export function registerAdvancedAnalyticsTools(
       "High-signal PulseX swaps from the public subgraph. " +
       "Default threshold: amountUSD > minUsd (default 10000). " +
       "Methodology: GraphQL swaps where amountUSD_gt = threshold, newest first. " +
-      "'Smart money' here means large USD-notional flow only — not labeled whale DB.",
+      "'Smart money' here means large USD-notional flow only — not labeled whale DB. " +
+      "Optional chain=ethereum lists public DexScreener Ethereum WETH pools whose 24h volume is above minUsd. " +
+      "That path does not list individual swaps, it is not a whale database, and it is not PulseX. " +
+      "A missing volume is skipped. Omit chain for the PulseX subgraph.",
     category: "analytics",
     inputSchema: {
       minUsd: z
@@ -411,8 +419,18 @@ export function registerAdvancedAnalyticsTools(
       first: z.number().int().min(1).max(100).default(25),
       skip: z.number().int().min(0).default(0),
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethereumSmartMoneyFeed(cfg, {
+            minUsd: args.minUsd as number | undefined,
+            first: args.first as number | undefined,
+            skip: args.skip as number | undefined,
+          }),
+        );
+      }
       const minUsd = (args.minUsd as number) ?? 10_000;
       const first = (args.first as number) ?? 25;
       const skip = (args.skip as number) ?? 0;
@@ -457,7 +475,10 @@ export function registerAdvancedAnalyticsTools(
       "Deep skip or pair-capped token pages set incomplete=true with a coverage object " +
       "(not full history). " +
       "Catalogued pair sides get display_symbol / token_origin (never invented for unknowns). " +
-      "Filter by token **address** for identity-sensitive work.",
+      "Filter by token **address** for identity-sensitive work. " +
+      "Optional chain=ethereum returns pair-level DexScreener volume and transaction counts. " +
+      "swaps stays empty on that path because the source does not publish individual swaps. " +
+      "A missing figure stays null. Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
       pair: addressSchema.optional().describe("Pair/pool address filter"),
@@ -466,8 +487,20 @@ export function registerAdvancedAnalyticsTools(
       first: z.number().int().min(1).max(100).default(20),
       skip: z.number().int().min(0).default(0),
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethereumRecentActivity(cfg, {
+            pair: args.pair as string | undefined,
+            token: args.token as string | undefined,
+            minUsd: args.minUsd as number | undefined,
+            first: args.first as number | undefined,
+            skip: args.skip as number | undefined,
+          }),
+        );
+      }
       const result = await fetchSwapsAdvanced(cfg, {
         pair: args.pair as string | undefined,
         token: args.token as string | undefined,
@@ -638,15 +671,29 @@ export function registerAdvancedAnalyticsTools(
       "PulseX swap history for a wallet from the public subgraph. " +
       "Methodology: swaps where sender == wallet OR to == wallet, merged & sorted by timestamp desc. " +
       "Deep pages (skip+first>100) set incomplete=true; the merged page is approximate. " +
-      "Router-mediated swaps may attribute sender as the router — coverage is best-effort.",
+      "Router-mediated swaps may attribute sender as the router — coverage is best-effort. " +
+      "Optional chain=ethereum reads the public Ethereum explorer and keeps transactions whose to is a known Uniswap router. " +
+      "That path is not PulseX, not USD notional, and not proof of a filled swap. " +
+      "Other venues are omitted and are not treated as zero activity. Failed transactions stay in the list. " +
+      "Omit chain for the PulseX subgraph.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
       first: z.number().int().min(1).max(100).default(25),
       skip: z.number().int().min(0).default(0),
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethereumWalletRouterTxs(cfg, {
+            address: String(args.address),
+            first: args.first as number | undefined,
+            skip: args.skip as number | undefined,
+          }),
+        );
+      }
       const address = assertAddress(args.address as string);
       const data = await fetchWalletSwaps(cfg, address, {
         first: (args.first as number) ?? 25,
