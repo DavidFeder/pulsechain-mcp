@@ -41,8 +41,10 @@ const VIEW_ABI = parseAbi([
   "function HOME_TO_FOREIGN_FEE() view returns (bytes32)",
   "function FOREIGN_TO_HOME_FEE() view returns (bytes32)",
   "function getFee(bytes32,address) view returns (uint256)",
+  "function calculateFee(bytes32,address,uint256) view returns (uint256)",
   "function feeManager() view returns (address)",
   "function totalSpentPerDay(address,uint256) view returns (uint256)",
+  "function totalExecutedPerDay(address,uint256) view returns (uint256)",
   "function numAffirmationsSigned(bytes32) view returns (uint256)",
   "function affirmationsSigned(bytes32) view returns (bool)",
   "function messagesSigned(bytes32) view returns (bool)",
@@ -128,6 +130,8 @@ const SEL = {
   getFee: selector("getFee", [ZERO_BYTES32, ZERO]),
   feeManagerFn: selector("feeManager"),
   spent2: selector("totalSpentPerDay", [ZERO, 0n]),
+  executed2: selector("totalExecutedPerDay", [ZERO, 0n]),
+  calculateFee: selector("calculateFee", [ZERO_BYTES32, ZERO, 0n]),
   numAffirmations: selector("numAffirmationsSigned", [ZERO_BYTES32]),
   affirmationsSigned: selector("affirmationsSigned", [ZERO_BYTES32]),
   messagesSigned: selector("messagesSigned", [ZERO_BYTES32]),
@@ -168,10 +172,25 @@ type MockOpts = {
   managers?: boolean;
   executionContext?: boolean;
   reentrant?: boolean;
+  /** Full AMB header with handleBridgedTokens selector and gasLimit 500000. */
+  decodedMessage?: boolean;
+  /** Omit calculateFee so calculatedFee stays null. */
+  omitCalculateFee?: boolean;
 };
 
 const STORED_MESSAGE =
   "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000010100000000000000000000000000000000000000000000000000000000000000";
+
+/** Raw AMB header used by decodeAmbMessage tests (handleBridgedTokens, gas 500000). */
+const DECODED_AMB_PAYLOAD =
+  `0x${"ab".repeat(32)}111111111111111111111111111111111111111122222222222222222222222222222222222222220007a120020100017101125e4cfbff` as const;
+
+/** ABI-encoded bytes return for message(bytes32). */
+const DECODED_STORED_MESSAGE = encodeFunctionResult({
+  abi: parseAbi(["function message(bytes32) view returns (bytes)"]),
+  functionName: "message",
+  result: DECODED_AMB_PAYLOAD,
+});
 
 type MapMode = "catalog" | "disagree" | "zero";
 
@@ -223,12 +242,21 @@ function callResult(to: string, data: string, opts: MockOpts): string {
     return word("a");
   }
   if (sel === SEL.spent2) {
-    const day = data.slice(74, 138).toLowerCase();
-    if (!opts.spentFallback) throw new Error(`unexpected selector ${sel}`);
-    if (day !== "64".padStart(64, "0")) throw new Error(`unexpected day ${day}`);
-    return word("1e");
+    const day = BigInt(`0x${data.slice(74, 138)}`);
+    if (opts.spentFallback && day === 100n) return word("1e");
+    if (day === 100n) return word("a");
+    if (day === 99n) return word("9");
+    if (day <= 100n && day >= 93n) return word((day - 90n).toString(16));
+    throw new Error(`unexpected day ${day.toString()}`);
   }
   if (sel === SEL.executed) return word("14");
+  if (sel === SEL.executed2) {
+    const day = BigInt(`0x${data.slice(74, 138)}`);
+    if (day === 100n) return word("14");
+    if (day === 99n) return word("13");
+    if (day <= 100n && day >= 93n) return word((day - 80n).toString(16));
+    throw new Error(`unexpected executed day ${day.toString()}`);
+  }
   if (sel === SEL.within || sel === SEL.withinExec) return word("1");
   if (sel === SEL.day) return word("64");
   if (sel === SEL.confirmations) return word("c");
@@ -248,7 +276,9 @@ function callResult(to: string, data: string, opts: MockOpts): string {
   }
   if (sel === SEL.feeManagerMode) return bytes4("0x59b267f4");
   if (sel === SEL.gasPrice) return word("3b9aca00");
-  if (sel === SEL.message) return STORED_MESSAGE;
+  if (sel === SEL.message) {
+    return opts.decodedMessage ? DECODED_STORED_MESSAGE : STORED_MESSAGE;
+  }
   if (sel === SEL.messageHash) return MESSAGE_HASH;
   if (sel === SEL.maxAvailable) return word("64");
   if (sel === SEL.homeToForeignFee) return HOME_TO_FOREIGN_FEE_TYPE;
@@ -258,6 +288,13 @@ function callResult(to: string, data: string, opts: MockOpts): string {
     if (feeType === HOME_TO_FOREIGN_FEE_TYPE) return word("5");
     if (feeType === FOREIGN_TO_HOME_FEE_TYPE) return word("7");
     throw new Error(`unexpected fee type ${feeType}`);
+  }
+  if (sel === SEL.calculateFee) {
+    if (opts.omitCalculateFee) throw new Error("execution reverted");
+    const feeType = `0x${data.slice(10, 74).toLowerCase()}`;
+    if (feeType === HOME_TO_FOREIGN_FEE_TYPE) return word("2");
+    if (feeType === FOREIGN_TO_HOME_FEE_TYPE) return word("3");
+    throw new Error(`unexpected calculateFee type ${feeType}`);
   }
   if (sel === SEL.failedSender) return word(ZERO);
   if (sel === SEL.executionMax) return word("2");
@@ -397,6 +434,8 @@ function installFetch(opts: {
   ambDecimalShift?: boolean;
   managers?: boolean;
   executionContext?: boolean;
+  decodedMessage?: boolean;
+  omitCalculateFee?: boolean;
 }) {
   const seen: string[] = [];
   const handler =
@@ -433,6 +472,8 @@ function installFetch(opts: {
                 ambDecimalShift: opts.ambDecimalShift,
                 managers: opts.managers,
                 executionContext: opts.executionContext,
+                decodedMessage: opts.decodedMessage,
+                omitCalculateFee: opts.omitCalculateFee,
               }),
             );
           } catch (err) {
@@ -663,11 +704,26 @@ describe("omnibridge research tools", () => {
     expect(weth.fees?.feeManager).toBe(OWNER);
     expect(weth.fees?.homeToForeign.feeType).toBe(HOME_TO_FOREIGN_FEE_TYPE);
     expect(weth.fees?.homeToForeign.fee).toBe("5");
+    expect(weth.fees?.homeToForeign.calculatedFee).toBeNull();
     expect(weth.fees?.foreignToHome.feeType).toBe(FOREIGN_TO_HOME_FEE_TYPE);
     expect(weth.fees?.foreignToHome.fee).toBe("7");
-    expect(weth.fees?.note).toMatch(/Not collected/);
+    expect(weth.fees?.foreignToHome.calculatedFee).toBeNull();
+    expect(weth.fees?.note).toMatch(/Not collected|not collected/);
     expect(weth.fees?.note).toMatch(/not a relay/i);
     expect(weth.fees?.note).toMatch(/not a transaction/i);
+    expect(weth.limits?.recentDays).toHaveLength(8);
+    expect(weth.limits?.recentDays?.[0]).toEqual({
+      day: "100",
+      spent: "10",
+      executed: "20",
+    });
+    expect(weth.limits?.recentDays?.[1]).toEqual({
+      day: "99",
+      spent: "9",
+      executed: "19",
+    });
+    expect(weth.limits?.note).toMatch(/recentDays/);
+    expect(weth.limits?.note).toMatch(/not USD inflow/i);
     expect(weth.bridgedSupply).toBe("100");
     expect(weth.pulseMediatorBalance?.balance).toBe("55");
     expect(weth.pulseMediatorBalance?.token).toBe(FORK_WETH_ADDRESS);
@@ -688,6 +744,10 @@ describe("omnibridge research tools", () => {
     expect(limited.limits?.checkedAmount).toBe("1000");
     expect(limited.limits?.withinLimit).toBe(true);
     expect(limited.limits?.withinExecutionLimit).toBe(true);
+    expect(limited.fees?.homeToForeign.calculatedFee).toBe("2");
+    expect(limited.fees?.foreignToHome.calculatedFee).toBe("3");
+    expect(limited.fees?.note).toMatch(/calculateFee|calculatedFee/);
+    expect(limited.fees?.note).toMatch(/not collected/i);
     expect(limited.signing).toBe(false);
     expect(limited.relay).toBe(false);
     expect(weth.ethereumRpc.configured).toBe(false);
@@ -818,7 +878,9 @@ describe("omnibridge research tools", () => {
     const info = await omnibridgeInfo(loadConfig({}), messageId);
     const pulse = info.messages?.filter((row) => row.chain === "pulsechain") ?? [];
     const eth = info.messages?.filter((row) => row.chain === "ethereum") ?? [];
-    expect(pulse).toHaveLength(2);
+    expect(pulse).toHaveLength(1);
+    expect(pulse[0]?.sharedAmbWith).toEqual(["pulsechain_token", "pulsechain_pls"]);
+    expect(pulse[0]?.note).toMatch(/one bridge/i);
     expect(pulse.every((row) => row.status === "stored")).toBe(true);
     expect(pulse.every((row) => row.signaturesCollected === "3")).toBe(true);
     expect(pulse.every((row) => row.failedReceiver === null)).toBe(true);
@@ -829,9 +891,13 @@ describe("omnibridge research tools", () => {
     expect(pulse.every((row) => row.storedByteLength === 1)).toBe(true);
     expect(pulse.every((row) => row.outcome === "executed")).toBe(true);
     expect(pulse.every((row) => row.request?.recognized === false)).toBe(true);
+    expect(pulse.every((row) => row.request?.dataSelectorName === null)).toBe(true);
+    expect(pulse.every((row) => row.maxGasPerTx === "500000")).toBe(true);
+    expect(pulse.every((row) => row.gasLimitWithinMax === null)).toBe(true);
     expect(
       pulse.every((row) => /does not execute, relay, or retry/.test(row.note)),
     ).toBe(true);
+    expect(eth).toHaveLength(2);
     expect(eth.every((row) => row.status === "unavailable")).toBe(true);
     expect(eth.every((row) => row.outcome === "unavailable")).toBe(true);
     expect(eth.every((row) => row.request === null)).toBe(true);
@@ -932,6 +998,9 @@ describe("omnibridge research tools", () => {
     expect(withEth.ethereumMediatorLimits?.isBridgedTokenDeployAcknowledged).toBe(true);
     expect(withEth.ethereumMediatorLimits?.totalSpentPerDay).toBe("10");
     expect(withEth.ethereumMediatorLimits?.currentDay).toBe("100");
+    expect(withEth.ethereumMediatorLimits?.recentDays).toHaveLength(8);
+    expect(withEth.ethereumMediatorLimits?.recentDays?.[0]?.day).toBe("100");
+    expect(withEth.ethereumMediatorLimits?.note).toMatch(/recentDays/);
     expect(withEth.ethereumMediatorLimits?.dailyRemaining).toBe("990");
     expect(withEth.ethereumMediatorLimits?.withinLimit).toBeNull();
     expect(withEth.bridgedLockedBalance?.balance).toBe("100");
@@ -970,7 +1039,7 @@ describe("omnibridge research tools", () => {
     const missing = await omnibridgeInfo(loadConfig({}), messageId);
     const pulseMissing = missing.messages?.filter((row) => row.chain === "pulsechain") ?? [];
     const ethMissing = missing.messages?.filter((row) => row.chain === "ethereum") ?? [];
-    expect(pulseMissing.length).toBeGreaterThan(0);
+    expect(pulseMissing).toHaveLength(1);
     expect(ethMissing.length).toBeGreaterThan(0);
     expect(ethMissing.every((row) => row.status === "unavailable")).toBe(true);
     for (const row of [...pulseMissing, ...ethMissing]) {
@@ -994,6 +1063,7 @@ describe("omnibridge research tools", () => {
     const present = await omnibridgeInfo(loadConfig({}), messageId);
     const pulse = present.messages?.filter((row) => row.chain === "pulsechain") ?? [];
     const eth = present.messages?.filter((row) => row.chain === "ethereum") ?? [];
+    expect(pulse).toHaveLength(1);
     expect(pulse.every((row) => row.numAffirmationsSigned === "4")).toBe(true);
     expect(pulse.every((row) => row.affirmationsSigned === true)).toBe(true);
     expect(pulse.every((row) => row.messagesSigned === false)).toBe(true);
@@ -1017,6 +1087,32 @@ describe("omnibridge research tools", () => {
     expect(json).not.toMatch(/apikey/i);
     expect(json).not.toMatch(/private key/i);
     expect(json).not.toMatch(/0x[a-fA-F0-9]{130}(?![a-fA-F0-9])/);
+  });
+
+  it("names known AMB data selectors and compares request gas to maxGasPerTx", async () => {
+    const messageId = `0x${"ab".repeat(32)}`;
+    installFetch({ ethereum: "forbidden", decodedMessage: true });
+    const info = await omnibridgeInfo(loadConfig({}), messageId);
+    const pulse = info.messages?.filter((row) => row.chain === "pulsechain") ?? [];
+    expect(pulse).toHaveLength(1);
+    expect(pulse[0]?.sharedAmbWith).toEqual(["pulsechain_token", "pulsechain_pls"]);
+    expect(pulse[0]?.request?.recognized).toBe(true);
+    expect(pulse[0]?.request?.dataSelector).toBe("0x125e4cfb");
+    expect(pulse[0]?.request?.dataSelectorName).toBe("handleBridgedTokens");
+    expect(pulse[0]?.request?.gasLimit).toBe("500000");
+    expect(pulse[0]?.maxGasPerTx).toBe("500000");
+    expect(pulse[0]?.gasLimitWithinMax).toBe(true);
+    expect(pulse[0]?.request?.note).toMatch(/Calldata is not returned/);
+    expect(JSON.stringify(pulse[0])).not.toMatch(/125e4cfbff/);
+    expect(JSON.stringify(info)).not.toMatch(/0x[a-fA-F0-9]{130}(?![a-fA-F0-9])/);
+  });
+
+  it("keeps calculatedFee null when calculateFee is absent", async () => {
+    installFetch({ ethereum: "forbidden", omitCalculateFee: true });
+    const limited = await bridgedTokenLookup(loadConfig({}), BRIDGED_WETH_ADDRESS, "1000");
+    expect(limited.fees?.homeToForeign.fee).toBe("5");
+    expect(limited.fees?.homeToForeign.calculatedFee).toBeNull();
+    expect(limited.fees?.foreignToHome.calculatedFee).toBeNull();
   });
 
   it("reads the in-flight AMB execution context without treating it as history", async () => {

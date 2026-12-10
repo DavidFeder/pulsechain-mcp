@@ -46,9 +46,9 @@ const EXTENDED_ACTIVITY_NOTE =
   "swaps stays empty. A missing volume, liquidity, or transaction count stays null and is not scored as zero. " +
   "h1 and h6 volume and transaction windows are included when published. A missing window stays null. " +
   "This is not PulseX. " +
-  "Pools include Ethereum WETH, USDC, USDT, DAI, or WBTC. On PulseChain those same addresses are state-fork copies, not bridged e* tokens. WBTC here is not bridged eWBTC.";
+  "Pools include Ethereum WETH, USDC, USDT, DAI, WBTC, or stETH. On PulseChain those same addresses are state-fork copies, not bridged e* tokens. WBTC and stETH here are not bridged e* tokens.";
 
-/** Public Uniswap routers used only to classify explorer transactions. Not a spend list. */
+/** Public DEX routers used only to classify explorer transactions. Not a spend list. */
 const ETHEREUM_ROUTERS: ReadonlyArray<{ name: string; address: Address }> = [
   {
     name: "Uniswap V2 Router02",
@@ -69,6 +69,26 @@ const ETHEREUM_ROUTERS: ReadonlyArray<{ name: string; address: Address }> = [
   {
     name: "Uniswap Universal Router",
     address: getAddress("0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af"),
+  },
+  {
+    name: "SushiSwap V2 Router",
+    address: getAddress("0xd9e1cE17f2641f24aE83637ab66a2cca9C378B9F"),
+  },
+  {
+    name: "1inch Aggregation Router V5",
+    address: getAddress("0x1111111254EEB25477B68fb85Ed929f73A960582"),
+  },
+  {
+    name: "1inch Aggregation Router V6",
+    address: getAddress("0x111111125421cA6dc452d289314280a0f8842A65"),
+  },
+  {
+    name: "0x Exchange Proxy",
+    address: getAddress("0xDef1C0ded9bec7F1a1670819833240f027b25EfF"),
+  },
+  {
+    name: "Paraswap Augustus V6",
+    address: getAddress("0x6A000F20005980200259B80c5102003040001068"),
   },
 ];
 
@@ -213,7 +233,7 @@ function stamp(
     anchor_address: ETHEREUM_WETH_ANCHOR,
     identity_note: `${SAME_ADDRESS_DISTINCTION} ${
       universe === "extended"
-        ? "On PulseChain those WETH, USDC, USDT, DAI, and WBTC addresses are state-fork copies, not bridged e* tokens."
+        ? "On PulseChain those WETH, USDC, USDT, DAI, WBTC, and stETH addresses are state-fork copies, not bridged e* tokens."
         : universe === "major"
           ? "On PulseChain those WETH, USDC, USDT, and DAI addresses are state-fork copies, not bridged e* tokens."
           : WETH_NOTE
@@ -262,7 +282,7 @@ export async function ethereumSmartMoneyFeed(
   const paged = pageRows(ranked, skip, first);
   const method =
     loaded.universe === "extended"
-      ? "DexScreener Ethereum WETH, USDC, USDT, DAI, and WBTC pools by 24h volume"
+      ? "DexScreener Ethereum WETH, USDC, USDT, DAI, WBTC, and stETH pools by 24h volume"
       : loaded.universe === "major"
         ? "DexScreener Ethereum WETH, USDC, USDT, and DAI pools by 24h volume"
         : "DexScreener Ethereum WETH pools by 24h volume";
@@ -409,7 +429,7 @@ export async function ethereumWalletRouterTxs(
     address,
     routers: ETHEREUM_ROUTERS.map((row) => ({ name: row.name, address: row.address })),
     method:
-      "Ethereum explorer txlist filtered to public Uniswap router addresses. Not PulseX and not USD notional.",
+      "Ethereum explorer txlist filtered to known Uniswap, SushiSwap, 1inch, 0x, and Paraswap router addresses. Not PulseX and not USD notional.",
     confidence: "low" as const,
     identity_note: SAME_ADDRESS_DISTINCTION,
   };
@@ -485,7 +505,7 @@ export async function ethereumWalletRouterTxs(
     },
     source_error: null,
     note:
-      "Transactions whose to is a public Uniswap router. A router call is not proof of a filled swap. " +
+      "Transactions whose to is a known Uniswap, SushiSwap, 1inch, 0x, or Paraswap router. A router call is not proof of a filled swap. " +
       "Failed transactions stay in the list. Other venues are omitted and are not treated as zero activity. " +
       "valueEth is the native value, not a USD notional. Not PulseX.",
   };

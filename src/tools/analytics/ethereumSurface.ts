@@ -424,11 +424,14 @@ export function ethereumSupplyDistribution(
   total_supply: string | null;
   holders: EthereumSupplyHolder[];
   sample_share: string | null;
+  top1_share: string | null;
+  top10_share: string | null;
   note: string;
 } {
   const note =
     "Shares are this public holder sample divided by the reported total supply, scaled to six decimal places. " +
-    "The sample is not the full holder set. A missing supply or an unparsable balance leaves share null.";
+    "The sample is not the full holder set. top1_share and top10_share are from this sample only. " +
+    "A missing supply or an unparsable balance leaves share null.";
   const supply = parseRawUnits(totalSupply ?? null);
   const parsed = rows.map((row) => ({
     address: row.address,
@@ -452,6 +455,8 @@ export function ethereumSupplyDistribution(
         share: null,
       })),
       sample_share: null,
+      top1_share: null,
+      top10_share: null,
       note,
     };
   }
@@ -469,11 +474,22 @@ export function ethereumSupplyDistribution(
       share: formatShare(row.raw, supply),
     };
   });
+  const top1 = parsed[0];
+  const top1_share =
+    top1 && top1.raw !== null ? formatShare(top1.raw, supply) : null;
+  const topSlice = parsed.slice(0, 10);
+  let top10_share: string | null = null;
+  if (topSlice.length > 0 && topSlice.every((row) => row.raw !== null)) {
+    const top10Raw = topSlice.reduce((sum, row) => sum + (row.raw as bigint), 0n);
+    top10_share = formatShare(top10Raw, supply);
+  }
   return {
     sample_count: rows.length,
     total_supply: supply.toString(),
     holders,
     sample_share: complete ? formatShare(sampleRaw, supply) : null,
+    top1_share,
+    top10_share,
     note,
   };
 }
@@ -879,6 +895,10 @@ export async function ethTokenPrice(config: AppConfig, address: Address) {
     name: best?.baseToken?.name ?? null,
     price_usd: priceUsd,
     price_pls: null,
+    price_change_m5:
+      typeof best?.priceChange?.m5 === "number" && Number.isFinite(best.priceChange.m5)
+        ? best.priceChange.m5
+        : null,
     price_change_h1:
       typeof best?.priceChange?.h1 === "number" && Number.isFinite(best.priceChange.h1)
         ? best.priceChange.h1

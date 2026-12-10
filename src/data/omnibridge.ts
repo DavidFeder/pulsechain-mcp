@@ -96,6 +96,7 @@ const MEDIATOR_ABI = parseAbi([
   "function HOME_TO_FOREIGN_FEE() view returns (bytes32)",
   "function FOREIGN_TO_HOME_FEE() view returns (bytes32)",
   "function getFee(bytes32,address) view returns (uint256)",
+  "function calculateFee(bytes32,address,uint256) view returns (uint256)",
   "function gasPrice() view returns (uint256)",
   "function message(bytes32) view returns (bytes)",
   "function messageHash(bytes32) view returns (bytes32)",
@@ -892,6 +893,15 @@ export interface BridgeMessageStatus {
   affirmationsMeetThreshold: boolean | null;
   /** Public label from the views above. It does not execute or relay. */
   outcome: "unavailable" | "failed" | "executed" | "pending" | "settled" | "not_stored";
+  /** Public AMB maxGasPerTx. Null when the view is absent. Not a gas estimate. */
+  maxGasPerTx: string | null;
+  /**
+   * request.gasLimit <= maxGasPerTx when both parse. Null when either is missing.
+   * Pure comparison. Not a gas estimate and not a relay.
+   */
+  gasLimitWithinMax: boolean | null;
+  /** Mediator roles that share this AMB address. Present after bridge-address dedupe. */
+  sharedAmbWith?: string[];
   /** Decoded AMB header when the stored payload has one. Null when nothing is stored. */
   request: {
     recognized: boolean;
@@ -904,6 +914,8 @@ export interface BridgeMessageStatus {
     sourceChainId: string | null;
     destinationChainId: string | null;
     dataSelector: Hex | null;
+    /** Known BRIDGE_EXECUTION_SELECTORS name when dataSelector matches. Null when unrecognized. */
+    dataSelectorName: string | null;
     dataByteLength: number | null;
     note: string;
   } | null;
@@ -957,11 +969,13 @@ async function readMessageStatus(
     await tryView<Hex>(client, bridge, "transactionHash", [messageId]),
   );
   const required = await tryView<bigint>(client, bridge, "requiredSignatures");
+  const maxGas = await tryView<bigint>(client, bridge, "maxGasPerTx");
   const storedByteLength = hexByteLength(stored);
   const hasStored = storedByteLength !== null;
   const status =
     failedSender || failedReceiver ? "failed" : hasStored ? "stored" : "not_stored";
   const executedFlag = executed ?? null;
+  const request = describeStoredRequest(stored, messageId);
   return {
     chain: spec.chain,
     chainId: spec.chainId,
@@ -989,7 +1003,9 @@ async function readMessageStatus(
       transactionHash,
       messageFixed: messageFixed ?? null,
     }),
-    request: describeStoredRequest(stored, messageId),
+    maxGasPerTx: maxGas?.toString() ?? null,
+    gasLimitWithinMax: gasLimitWithinMax(request?.gasLimit ?? null, maxGas),
+    request,
     note:
       status === "failed"
         ? "AMB records this id as a failed message. messageHash is a public view. This read does not relay or retry it."
@@ -1041,6 +1057,104 @@ function meetsCount(
 ): boolean | null {
   if (count === undefined || required === undefined) return null;
   return count >= required;
+}
+
+/** Pure request.gasLimit vs AMB maxGasPerTx comparison. Null when either is missing. */
+function gasLimitWithinMax(
+  gasLimit: string | null,
+  maxGas: bigint | undefined,
+): boolean | null {
+  if (gasLimit === null || maxGas === undefined) return null;
+  try {
+    return BigInt(gasLimit) <= maxGas;
+  } catch {
+    return null;
+  }
+}
+
+function dataSelectorName(selector: Hex | null): string | null {
+  if (!selector) return null;
+  for (const row of BRIDGE_EXECUTION_SELECTORS) {
+    if (toFunctionSelector(row.signature).toLowerCase() === selector.toLowerCase()) {
+      return row.name;
+    }
+  }
+  return null;
+}
+
+const RECENT_DAY_CAP = 8;
+
+/** Sample mediator-day counters for day, day-1, … up to 8. Missing views stay null. */
+async function readRecentDayCounters(
+  client: PublicClient,
+  mediator: Address,
+  token: Address,
+  day: bigint | undefined,
+): Promise<Array<{ day: string; spent: string | null; executed: string | null }> | null> {
+  if (day === undefined) return null;
+  const recentDays: Array<{ day: string; spent: string | null; executed: string | null }> =
+    [];
+  for (let i = 0; i < RECENT_DAY_CAP; i++) {
+    const d = day - BigInt(i);
+    if (d < 0n) break;
+    const spent = await tryView<bigint>(client, mediator, "totalSpentPerDay", [
+      token,
+      d,
+    ]);
+    const executed = await tryView<bigint>(client, mediator, "totalExecutedPerDay", [
+      token,
+      d,
+    ]);
+    recentDays.push({
+      day: d.toString(),
+      spent: spent?.toString() ?? null,
+      executed: executed?.toString() ?? null,
+    });
+  }
+  return recentDays;
+}
+
+/**
+ * Collapse one AMB row per bridge address. Prefer the first non-unavailable row.
+ * sharedAmbWith lists mediator roles that pointed at the same bridge.
+ */
+function dedupeMessagesByBridge(
+  rows: Array<BridgeMessageStatus & { mediatorRole: string }>,
+): BridgeMessageStatus[] {
+  type Bucket = {
+    preferred: BridgeMessageStatus & { mediatorRole: string };
+    roles: string[];
+    index: number;
+  };
+  const byBridge = new Map<string, Bucket>();
+  rows.forEach((row, index) => {
+    const key = row.bridge.toLowerCase();
+    const existing = byBridge.get(key);
+    if (!existing) {
+      byBridge.set(key, { preferred: row, roles: [row.mediatorRole], index });
+      return;
+    }
+    existing.roles.push(row.mediatorRole);
+    if (
+      existing.preferred.status === "unavailable" &&
+      row.status !== "unavailable"
+    ) {
+      existing.preferred = row;
+    }
+  });
+  return [...byBridge.values()]
+    .sort((a, b) => a.index - b.index)
+    .map(({ preferred, roles }) => {
+      const { mediatorRole: _role, ...rest } = preferred;
+      return {
+        ...rest,
+        sharedAmbWith: roles,
+        note:
+          roles.length > 1
+            ? `${rest.note} Multiple mediators share this AMB (${roles.join(", ")}); this is one bridge, not ${roles.length}.`
+            : rest.note,
+      };
+    });
 }
 
 export async function omnibridgeInfo(config: AppConfig, messageId?: string) {
@@ -1103,7 +1217,8 @@ function unavailableMessage(
   messageId: Hex,
   bridge: Address,
   note: string,
-): BridgeMessageStatus {
+  mediatorRole = "unknown",
+): BridgeMessageStatus & { mediatorRole: string } {
   return {
     chain: "ethereum",
     chainId: 1,
@@ -1126,8 +1241,11 @@ function unavailableMessage(
     messagesMeetThreshold: null,
     affirmationsMeetThreshold: null,
     outcome: "unavailable",
+    maxGasPerTx: null,
+    gasLimitWithinMax: null,
     request: null,
     note,
+    mediatorRole,
   };
 }
 
@@ -1146,6 +1264,7 @@ function describeStoredRequest(stored: Hex | undefined, messageId: Hex) {
       sourceChainId: null,
       destinationChainId: null,
       dataSelector: null,
+      dataSelectorName: null,
       dataByteLength: null,
       note: "The stored bytes are shorter than the public AMB header, so the request was not decoded. storedByteLength is the raw length. This read does not execute, relay, or retry.",
     };
@@ -1161,6 +1280,7 @@ function describeStoredRequest(stored: Hex | undefined, messageId: Hex) {
     sourceChainId: decoded.sourceChainId,
     destinationChainId: decoded.destinationChainId,
     dataSelector: decoded.dataSelector,
+    dataSelectorName: dataSelectorName(decoded.dataSelector),
     dataByteLength: decoded.dataByteLength,
     note: "Public AMB header. Calldata is not returned. This read does not execute, relay, or retry.",
   };
@@ -1171,7 +1291,7 @@ async function readMessages(
   mediators: MediatorStatus[],
   messageId: Hex,
 ): Promise<BridgeMessageStatus[]> {
-  const rows: BridgeMessageStatus[] = [];
+  const rows: Array<BridgeMessageStatus & { mediatorRole: string }> = [];
   const pulseClient = getPublicClient(config);
   let ethClient: PublicClient | undefined;
   if (config.ethereumConfigured) {
@@ -1180,7 +1300,7 @@ async function readMessages(
     } catch (err) {
       ethClient = undefined;
       rows.push(
-        unavailableMessage(messageId, zeroAddress, shortError(err)),
+        unavailableMessage(messageId, zeroAddress, shortError(err), "ethereum"),
       );
     }
   }
@@ -1192,6 +1312,7 @@ async function readMessages(
             messageId,
             mediator.address,
             ETHEREUM_RPC_NOT_CONFIGURED,
+            mediator.role,
           ),
         );
       }
@@ -1201,11 +1322,15 @@ async function readMessages(
     if (!client) continue;
     const spec = OMNIBRIDGE_MEDIATORS.find((row) => row.role === mediator.role);
     if (!spec) continue;
-    rows.push(
-      await readMessageStatus(client, spec, mediator.bridgeContract, messageId),
+    const status = await readMessageStatus(
+      client,
+      spec,
+      mediator.bridgeContract,
+      messageId,
     );
+    rows.push({ ...status, mediatorRole: mediator.role });
   }
-  return rows;
+  return dedupeMessagesByBridge(rows);
 }
 
 function bridgeIdentity(input: {
@@ -1349,6 +1474,12 @@ async function readLimits(
           "withinExecutionLimit",
           [token, amount],
         );
+  const recentDays = await readRecentDayCounters(
+    client,
+    HOME_TOKEN_MEDIATOR,
+    token,
+    day,
+  );
   if (
     daily === undefined &&
     execution === undefined &&
@@ -1384,23 +1515,29 @@ async function readLimits(
     totalSpentPerDay: spent?.toString() ?? null,
     totalExecutedPerDay: executed?.toString() ?? null,
     currentDay: day?.toString() ?? null,
+    recentDays,
     checkedAmount: amount?.toString() ?? null,
     withinLimit: within ?? null,
     withinExecutionLimit: withinExecution ?? null,
     dailyRemaining: remaining(daily, spent),
     executionRemaining: remaining(execution, executed),
-    note: "Contract views on the PulseChain token mediator. Remaining amounts are limit minus spent or executed for the current mediator day. When a 1-arg totalSpentPerDay or totalExecutedPerDay view is absent and getCurrentDay() answered, the 2-arg view is used for that day. A missing view stays null. executionMaxPerTx is the per-transaction execution cap, separate from maxPerTx. requestGasLimit is the no-arg mediator view. tokenRequestGasLimit is requestGasLimit(token). Neither is a transaction. Not a fee quote, relay, or transaction. maxAvailablePerTx is the mediator's own view, separate from maxPerTx and from dailyRemaining, and is not a fee quote, relay, or transaction.",
+    note: "Contract views on the PulseChain token mediator. Remaining amounts are limit minus spent or executed for the current mediator day. When a 1-arg totalSpentPerDay or totalExecutedPerDay view is absent and getCurrentDay() answered, the 2-arg view is used for that day. recentDays samples up to the last 8 mediator days via the 2-arg counters; these are not USD inflow or outflow. A missing view stays null. executionMaxPerTx is the per-transaction execution cap, separate from maxPerTx. requestGasLimit is the no-arg mediator view. tokenRequestGasLimit is requestGasLimit(token). Neither is a transaction. Not a fee quote, relay, or transaction. maxAvailablePerTx is the mediator's own view, separate from maxPerTx and from dailyRemaining, and is not a fee quote, relay, or transaction.",
   };
 }
 
 const TOKEN_FEE_NOTE =
-  "Public getFee view for the Ethereum original. Not collected, not a relay, not a transaction. Null when the view is absent.";
+  "Public getFee view for the Ethereum original. calculatedFee is a public calculateFee view for the supplied amount when amount is provided; it is not collected, not a relay, and not a transaction. Null when the view is absent.";
 
 /**
  * Public fee-manager constants and getFee for the Ethereum original.
+ * When amount is supplied, also reads calculateFee for each fee type.
  * Null when the fee manager or its fee-type getters are absent. Does not invent 0.
  */
-async function readTokenFees(client: PublicClient, token: Address) {
+async function readTokenFees(
+  client: PublicClient,
+  token: Address,
+  amount?: bigint,
+) {
   const feeManager = await resolveFeeManager(client, HOME_TOKEN_MEDIATOR);
   if (!feeManager) return null;
   const homeToForeignType = await tryView<Hex>(
@@ -1424,15 +1561,33 @@ async function readTokenFees(client: PublicClient, token: Address) {
     foreignToHomeType,
     token,
   ]);
+  let homeCalculated: string | null = null;
+  let foreignCalculated: string | null = null;
+  if (amount !== undefined) {
+    const homeCalc = await tryView<bigint>(client, feeManager, "calculateFee", [
+      homeToForeignType,
+      token,
+      amount,
+    ]);
+    const foreignCalc = await tryView<bigint>(client, feeManager, "calculateFee", [
+      foreignToHomeType,
+      token,
+      amount,
+    ]);
+    homeCalculated = homeCalc?.toString() ?? null;
+    foreignCalculated = foreignCalc?.toString() ?? null;
+  }
   return {
     feeManager,
     homeToForeign: {
       feeType: homeToForeignType,
       fee: homeToForeignFee?.toString() ?? null,
+      calculatedFee: homeCalculated,
     },
     foreignToHome: {
       feeType: foreignToHomeType,
       fee: foreignToHomeFee?.toString() ?? null,
+      calculatedFee: foreignCalculated,
     },
     note: TOKEN_FEE_NOTE,
   };
@@ -1442,7 +1597,7 @@ const REGISTRATION_NOTE =
   "Home mediator bridgedTokenAddress and nativeTokenAddress views. nativeTokenAddress does not replace the resolved address. It is the reverse view of the PulseChain token and is not the state-fork copy. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception.";
 
 const ETHEREUM_MEDIATOR_LIMITS_NOTE =
-  "Public views on the Ethereum token mediator. bridgedTokenAddress here is not the PulseChain e* token and is not used as the counterpart. tokenRequestGasLimit is requestGasLimit(token), separate from the no-arg requestGasLimit, and is not a transaction. Day totals use the 1-arg view, or the 2-arg view with getCurrentDay() when the 1-arg view is absent. A missing view stays null. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception. This is not a relay.";
+  "Public views on the Ethereum token mediator. bridgedTokenAddress here is not the PulseChain e* token and is not used as the counterpart. tokenRequestGasLimit is requestGasLimit(token), separate from the no-arg requestGasLimit, and is not a transaction. Day totals use the 1-arg view, or the 2-arg view with getCurrentDay() when the 1-arg view is absent. recentDays samples up to the last 8 mediator days via the 2-arg counters; these are not USD inflow or outflow. A missing view stays null. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception. This is not a relay.";
 
 async function readRegistration(
   client: PublicClient,
@@ -1569,6 +1724,7 @@ async function readEthereumMediatorLimits(
     "isRegisteredAsNativeToken",
     [token],
   );
+  const recentDays = await readRecentDayCounters(ethClient, mediator, token, day);
   return {
     mediator,
     token,
@@ -1584,6 +1740,7 @@ async function readEthereumMediatorLimits(
     totalSpentPerDay: spent?.toString() ?? null,
     totalExecutedPerDay: executed?.toString() ?? null,
     currentDay: day?.toString() ?? null,
+    recentDays,
     checkedAmount: amount?.toString() ?? null,
     withinLimit: within ?? null,
     withinExecutionLimit: withinExecution ?? null,
@@ -1683,7 +1840,7 @@ export async function bridgedTokenLookup(
       : null;
   const fees =
     ethereum && !ambiguous && !onChainError
-      ? await readTokenFees(client, ethereum)
+      ? await readTokenFees(client, ethereum, checkedAmount)
       : null;
   const bridgedSupply =
     pulsechain && !ambiguous && !onChainError

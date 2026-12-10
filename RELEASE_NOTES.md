@@ -1,3 +1,17 @@
+# Release notes — pulsechain-mcp 1.2.13
+
+## What shipped (1.2.13)
+
+- `get_wallet_swaps` with `chain=ethereum` classifies public explorer transactions to known Uniswap, SushiSwap, 1inch, 0x, and Paraswap routers. Failed router calls stay in the list. Other venues are omitted and are not treated as zero activity.
+- `quotes=extended` on the Ethereum DexScreener rankings and activity tools also includes stETH. Omit `quotes` and the WETH-only list is unchanged. On PulseChain those addresses are state-fork copies, not bridged e* tokens.
+- Ranked Ethereum pairs include published `market_cap` and `fdv` when DexScreener publishes them. A missing figure is omitted.
+- `get_token_price` with `chain=ethereum` adds `price_change_m5` when the public pair publishes a finite change. A missing window stays null.
+- Ethereum holder leagues, holder rank, and `blockscout_token_overview` add `top1_share` and `top10_share` from the public holder sample. The sample is not the full holder set. A missing supply leaves those shares null.
+- `get_token_info` with `chain=ethereum` adds a soft explorer verification hint (`verified`, `contract_name`, `compiler_version`, `proxy`, `implementation`). SourceCode and ABI bodies are not returned. A failed source read leaves those fields null or `verified` false and does not clear name, symbol, or supply.
+- `omnibridge_info` names a known AMB `dataSelectorName`, dedupes optional `messageId` rows by AMB bridge address with `sharedAmbWith`, and reports `maxGasPerTx` plus `gasLimitWithinMax` as a pure comparison. Calldata and signature bytes are not returned.
+- `bridged_token_lookup` adds `recentDays` (at most eight mediator-day spent and executed counters on the PulseChain and, when configured, Ethereum mediators). Those counters are not USD inflow or outflow. When `amount` is supplied, `calculatedFee` is the public `calculateFee` view for that amount. It is not collected and is not a relay. pHEX remains the preferred HEX exception.
+- No new tool names. No signing, relay, or transaction construction. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.12
 
 ## What shipped (1.2.12)

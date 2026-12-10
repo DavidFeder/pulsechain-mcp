@@ -783,12 +783,27 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
       null,
     ]);
     expect(row.sample_share).toBeNull();
+    expect(row.top1_share).toBe("0.750000");
+    expect(row.top10_share).toBeNull();
+    expect(row.note).toMatch(/sample only|not the full holder set/);
+    const clean = ethereumSupplyDistribution(
+      [
+        { address: "0x0000000000000000000000000000000000000001", balance_raw: "60" },
+        { address: "0x0000000000000000000000000000000000000002", balance_raw: "40" },
+      ],
+      "100",
+    );
+    expect(clean.top1_share).toBe("0.600000");
+    expect(clean.top10_share).toBe("1.000000");
+    expect(clean.sample_share).toBe("1.000000");
     const missing = ethereumSupplyDistribution(
       [{ address: "0x0000000000000000000000000000000000000001", balance_raw: "10" }],
       null,
     );
     expect(missing.holders[0]?.share).toBeNull();
     expect(missing.sample_share).toBeNull();
+    expect(missing.top1_share).toBeNull();
+    expect(missing.top10_share).toBeNull();
   });
 
   it("prices and lists Ethereum liquidity from public pairs without inventing a quote-side price", async () => {
@@ -800,7 +815,7 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
       baseToken: { address: base, name: "Token", symbol: base === HEX ? "HEX" : "OTHER" },
       quoteToken: { address: OWNER, name: "USD", symbol: "USD" },
       priceUsd: price,
-      priceChange: { h24: 1.5 },
+      priceChange: { h24: 1.5, h1: 0.2, m5: -0.05 },
       volume: { h24: 1000 },
       liquidity: { usd: 250000 },
     });
@@ -814,6 +829,8 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     expect(price.chainId).toBe(1);
     expect(price.price_usd).toBe(0.004);
     expect(price.price_pls).toBeNull();
+    expect(price.price_change_m5).toBe(-0.05);
+    expect(price.price_change_h1).toBe(0.2);
     expect(price.txns_h24).toBeNull();
     expect(price.fdv).toBeNull();
     expect(price.price_native).toBeNull();
@@ -834,12 +851,13 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     });
     const missing = await ethTokenPrice(loadConfig({}), HEX);
     expect(missing.price_usd).toBeNull();
+    expect(missing.price_change_m5).toBeNull();
     expect(missing.fdv).toBeNull();
     expect(missing.quote_token).toBeNull();
     expect(missing.note).toMatch(/not invented|No public DexScreener/i);
   });
 
-  it("reads Ethereum totalSupply from RPC and keeps a missing supply null", async () => {
+  it("reads Ethereum totalSupply from RPC and soft-verifies without clearing metadata", async () => {
     const selector = (name: "name" | "symbol" | "decimals" | "totalSupply") =>
       encodeFunctionData({ abi: erc20Abi, functionName: name }).slice(0, 10).toLowerCase();
     const encoded = (name: "name" | "symbol" | "decimals" | "totalSupply", result: unknown) =>
@@ -883,20 +901,112 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
         headers: { "content-type": "application/json" },
       });
     }, "ethereum");
-    vi.stubGlobal(
-      "fetch",
-      async () =>
-        new Response(JSON.stringify({ status: "0", message: "no", result: null }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-    );
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("getsourcecode") || url.includes("action=getsourcecode")) {
+        return new Response(
+          JSON.stringify({
+            status: "1",
+            message: "OK",
+            result: [
+              {
+                SourceCode: "contract Hex {}",
+                ABI: "[]",
+                ContractName: "HEX",
+                CompilerVersion: "v0.8.19+commit.7dd6d404",
+                Proxy: "0",
+                Implementation: "",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ status: "0", message: "no", result: null }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
     const info = await ethGetTokenInfo(loadConfig({}), HEX);
     expect(info.chainId).toBe(1);
+    expect(info.name).toBe("Hex");
+    expect(info.symbol).toBe("HEX");
     expect(info.total_supply_raw).toBe("1000");
     expect(info.total_supply_source).toBe("rpc");
     expect(info.total_supply_formatted).toBe("0.00001");
     expect(info.pulsechain_subgraph).toBe(false);
+    expect(info.verified).toBe(true);
+    expect(info.contract_name).toBe("HEX");
+    expect(info.compiler_version).toBe("v0.8.19+commit.7dd6d404");
+    expect(info.proxy).toBe("0");
+    expect(info.implementation).toBeNull();
+    expect(info.note).toMatch(/soft explorer source-code hint/);
+    expect(JSON.stringify(info)).not.toMatch(/contract Hex \{\}/);
+  });
+
+  it("keeps token metadata when soft verification fails", async () => {
+    const selector = (name: "name" | "symbol" | "decimals" | "totalSupply") =>
+      encodeFunctionData({ abi: erc20Abi, functionName: name }).slice(0, 10).toLowerCase();
+    const encoded = (name: "name" | "symbol" | "decimals" | "totalSupply", result: unknown) =>
+      encodeFunctionResult({
+        abi: erc20Abi,
+        functionName: name,
+        result: result as never,
+      });
+    setMultiRpcFetch(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        id?: unknown;
+        method?: string;
+        params?: unknown[];
+      };
+      if (body.method === "eth_chainId") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: "0x1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      const tx = body.params?.[0] as { data?: string } | undefined;
+      const sel = String(tx?.data ?? "").slice(0, 10).toLowerCase();
+      const result =
+        sel === selector("name")
+          ? encoded("name", "Hex")
+          : sel === selector("symbol")
+            ? encoded("symbol", "HEX")
+            : sel === selector("decimals")
+              ? encoded("decimals", 8)
+              : sel === selector("totalSupply")
+                ? encoded("totalSupply", 1000n)
+                : null;
+      if (!result) {
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: body.id, error: { message: `unexpected ${sel}` } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }, "ethereum");
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("getsourcecode") || url.includes("action=getsourcecode")) {
+        return new Response("nope", { status: 503 });
+      }
+      return new Response(JSON.stringify({ status: "0", message: "no", result: null }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const info = await ethGetTokenInfo(loadConfig({}), HEX);
+    expect(info.name).toBe("Hex");
+    expect(info.symbol).toBe("HEX");
+    expect(info.total_supply_raw).toBe("1000");
+    expect(info.verified).toBe(false);
+    expect(info.contract_name).toBeNull();
+    expect(info.compiler_version).toBeNull();
+    expect(info.proxy).toBeNull();
+    expect(info.implementation).toBeNull();
   });
 
   it("scores an Ethereum token without treating missing PulseX liquidity as zero", async () => {

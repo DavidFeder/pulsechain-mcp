@@ -643,7 +643,9 @@ export function registerChainTools(
       "that id is stored, failed, or not stored, its messageHash, the storedByteLength of the stored payload, " +
       "how many signatures are collected, messageCallStatus, numAffirmationsSigned, affirmationsSigned, messagesSigned, messageFixed, transactionHash, requiredSignatures, whether the collected message or affirmation count meets that threshold, and an outcome label. " +
       "A missing count stays null and is not treated as zero. Signature bytes are not returned. " +
-      "A stored payload long enough for the public AMB header also returns that header (selector and data length only, not calldata). It is not relayed or retried. " +
+      "A stored payload long enough for the public AMB header also returns that header (selector, dataSelectorName when known, and data length only, not calldata). It is not relayed or retried. " +
+      "Message rows are deduped by AMB bridge address; sharedAmbWith lists mediator roles that share that bridge. " +
+      "Optional messageId also reports maxGasPerTx and gasLimitWithinMax as a pure comparison. " +
       "When gasLimitManager is set, gasLimitManagerState reports the public default and per-selector ceilings. A zero mapping means unset, not a zero-gas transaction. " +
       "Does not relay, sign, or send a bridge transaction. Research only. PulseChain mediators use the PulseChain RPC. " +
       "Ethereum mediator live fields need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
@@ -681,9 +683,11 @@ export function registerChainTools(
       "mappingProbe is the raw home and foreign mediator views and does not choose a counterpart when both are set. " +
       "forkLockedBalance is balanceOf the home mediator on the same-address state-fork token. It is not the bridged e* balance. " +
       "When the home mediator fee manager is set and a counterpart is resolved, it also returns the public getFee view " +
-      "for the Ethereum original (homeToForeign and foreignToHome). The fee manager is feeManagerContract(), or feeManager() when that view is absent. " +
+      "for the Ethereum original (homeToForeign and foreignToHome). When amount is supplied, calculatedFee is the public calculateFee view for that amount. " +
+      "The fee manager is feeManagerContract(), or feeManager() when that view is absent. " +
       "That view is not collected, not a relay, and not a transaction. " +
       "It also reads balanceOf the home mediator on the bridged token. That figure is not totalSupply and not inflow. " +
+      "limits and ethereumMediatorLimits include recentDays: up to the last 8 mediator-day spent and executed counters. They are not USD inflow or outflow. " +
       "When ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL is set, it also reads balanceOf the Ethereum token mediator, " +
       "mediatorBalance on that mediator, and ethereumMediatorLimits, including decimal shift, day totals, and that mediator's tokenRequestGasLimit. " +
       "The Ethereum mediator bridgedTokenAddress is not the PulseChain e* token and is not used as the counterpart. " +

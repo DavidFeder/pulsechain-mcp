@@ -108,6 +108,7 @@ describe("ethereum swap-shaped research", () => {
   });
 
   it("keeps failed router transactions and omits other venues", async () => {
+    const sushi = "0xd9e1cE17f2641f24aE83637ab66a2cca9C378B9F";
     vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
       const url = String(input);
       expect(url).toMatch(/eth\.blockscout\.com/);
@@ -144,6 +145,15 @@ describe("ethereum swap-shaped research", () => {
               isError: "0",
               input: "0x5ae401dc",
             },
+            {
+              hash: "0x456",
+              from: WALLET,
+              to: sushi,
+              value: "0",
+              timeStamp: "7",
+              isError: "0",
+              input: "0x38ed173900",
+            },
           ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
@@ -154,15 +164,22 @@ describe("ethereum swap-shaped research", () => {
       first: 10,
     });
     expect(rows.signing).toBe(false);
-    expect(rows.count).toBe(2);
+    expect(rows.count).toBe(3);
+    expect(rows.routers.some((row) => row.name === "SushiSwap V2 Router")).toBe(true);
+    expect(rows.routers.some((row) => row.name === "1inch Aggregation Router V6")).toBe(true);
+    expect(rows.routers.some((row) => row.name === "0x Exchange Proxy")).toBe(true);
+    expect(rows.routers.some((row) => row.name === "Paraswap Augustus V6")).toBe(true);
     expect(rows.swaps[0]?.failed).toBe(true);
     expect(rows.swaps[0]?.router).toBe("Uniswap V2 Router02");
     expect(rows.swaps[0]?.valueEth).toBe("1");
     expect(rows.swaps[0]?.selector).toBe("0x38ed1739");
     expect(rows.swaps[1]?.failed).toBe(false);
+    expect(rows.swaps[2]?.router).toBe("SushiSwap V2 Router");
     expect(rows.swaps.map((row) => row.hash)).not.toContain("0xdef");
+    expect(rows.note).toMatch(/Uniswap, SushiSwap, 1inch, 0x, or Paraswap/);
     expect(rows.note).toMatch(/not treated as zero activity/);
     expect(rows.note).toMatch(/not proof of a filled swap/i);
+    expect(rows.method).toMatch(/Uniswap, SushiSwap, 1inch, 0x, and Paraswap/);
   });
 
   it("does not score an explorer failure as zero router activity", async () => {

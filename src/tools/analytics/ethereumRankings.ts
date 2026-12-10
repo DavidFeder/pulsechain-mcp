@@ -29,7 +29,7 @@ const WETH_FORK_NOTE =
   "On PulseChain the same address is the state-fork copy, not bridged WETH.";
 
 const WINDOW_NOTE =
-  "When DexScreener publishes them, rows include h1 and h6 volume, the h24 price change, and pair age. A missing figure is omitted.";
+  "When DexScreener publishes them, rows include h1 and h6 volume, the h24 price change, pair age, and market_cap or fdv. A missing figure is omitted.";
 
 const TOKEN_CHANGE_NOTE =
   "best_pair_price_change_h24 is the h24 change on the pair with the largest selected metric, not a weighted average.";
@@ -67,13 +67,18 @@ export const ETHEREUM_MAJOR_QUOTE_ANCHORS = [
   { symbol: "DAI", address: FORK_DAI_ADDRESS },
 ] as const;
 
+/** Ethereum stETH (Lido). On PulseChain this same address is the state-fork copy. */
+export const ETHEREUM_STETH_ADDRESS =
+  "0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84";
+
 /**
- * quotes=extended keeps the major set and adds Ethereum WBTC.
- * On PulseChain that WBTC address is the state-fork copy, not bridged eWBTC.
+ * quotes=extended keeps the major set and adds Ethereum WBTC and stETH.
+ * On PulseChain those addresses are state-fork copies, not bridged e* tokens.
  */
 export const ETHEREUM_EXTENDED_QUOTE_ANCHORS = [
   ...ETHEREUM_MAJOR_QUOTE_ANCHORS,
   { symbol: "WBTC", address: PWBTC_ADDRESS },
+  { symbol: "stETH", address: ETHEREUM_STETH_ADDRESS },
 ] as const;
 
 export type EthereumQuoteUniverse = "weth" | "major" | "extended";
@@ -118,12 +123,12 @@ const MAJOR_SCAM_NOTE =
   "On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
 
 const EXTENDED_PAIRS_NOTE =
-  "DexScreener pools that include Ethereum WETH, USDC, USDT, DAI, or WBTC, not every Ethereum pair and not PulseX. " +
+  "DexScreener pools that include Ethereum WETH, USDC, USDT, DAI, WBTC, or stETH, not every Ethereum pair and not PulseX. " +
   "On PulseChain those same addresses are state-fork copies, not bridged e* tokens. " +
   WINDOW_NOTE;
 
 const EXTENDED_TOKENS_NOTE =
-  "Tokens on the other side of a DexScreener pool with Ethereum WETH, USDC, USDT, DAI, or WBTC. " +
+  "Tokens on the other side of a DexScreener pool with Ethereum WETH, USDC, USDT, DAI, WBTC, or stETH. " +
   "Not a full-market ranking and not PulseX. " +
   "On PulseChain those anchor addresses are state-fork copies, not bridged e* tokens. " +
   WINDOW_NOTE +
@@ -133,7 +138,7 @@ const EXTENDED_TOKENS_NOTE =
 const EXTENDED_HONEYPOT_METHOD = "DexScreener extended-quote pool screen";
 
 const EXTENDED_HONEYPOT_NOTE =
-  "Heuristic DexScreener screen of pools that include Ethereum WETH, USDC, USDT, DAI, or WBTC. " +
+  "Heuristic DexScreener screen of pools that include Ethereum WETH, USDC, USDT, DAI, WBTC, or stETH. " +
   "Not an ABI scan and not PulseX. " +
   "On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
 
@@ -141,10 +146,10 @@ const EXTENDED_SCAM_METHOD =
   "DexScreener extended-quote screen: young pairs with high volume/liquidity, and thin liquidity with high buy/sell activity. LP-burn alerts are omitted.";
 
 const EXTENDED_SCAM_NOTE =
-  "Heuristic DexScreener screen of pools that include Ethereum WETH, USDC, USDT, DAI, or WBTC. " +
+  "Heuristic DexScreener screen of pools that include Ethereum WETH, USDC, USDT, DAI, WBTC, or stETH. " +
   "Not an ABI scan, not PulseX, and not a confirmed scam. " +
   "LP-burn alerts are omitted on this path and are not treated as clean. minBurnUsd is accepted and ignored. " +
-  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens. WBTC here is not bridged eWBTC.";
+  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens. WBTC and stETH here are not bridged e* tokens.";
 
 export function parseEthereumQuotes(value: unknown): EthereumQuoteUniverse {
   if (value === undefined || value === "weth") return "weth";
@@ -184,6 +189,7 @@ const CORE_ETHEREUM_SKIP = new Set(
     FORK_DAI_ADDRESS,
     FORK_USDT_ADDRESS,
     PWBTC_ADDRESS,
+    ETHEREUM_STETH_ADDRESS,
   ].map((address) => address.toLowerCase()),
 );
 
@@ -296,6 +302,8 @@ export interface EthereumPairWindows {
   txns_h6?: EthereumTxnWindow;
   pair_created_at?: number;
   age_days?: number;
+  market_cap?: number;
+  fdv?: number;
 }
 
 function optionalTxnWindow(
@@ -325,6 +333,8 @@ export function ethereumPairWindows(
   const volumeH6 = finiteNumber(pair.volume?.h6);
   const txnsH1 = optionalTxnWindow(pair, "h1");
   const txnsH6 = optionalTxnWindow(pair, "h6");
+  const marketCap = finiteNumber(pair.marketCap);
+  const fdv = finiteNumber(pair.fdv);
   return {
     ...(change !== undefined ? { price_change_h24: change } : {}),
     ...(volumeH1 !== undefined ? { volume_usd_h1: volumeH1 } : {}),
@@ -333,6 +343,8 @@ export function ethereumPairWindows(
     ...(txnsH6 ? { txns_h6: txnsH6 } : {}),
     ...(createdMs !== undefined ? { pair_created_at: createdMs } : {}),
     ...(age !== undefined ? { age_days: roundDays(age) } : {}),
+    ...(marketCap !== undefined ? { market_cap: marketCap } : {}),
+    ...(fdv !== undefined ? { fdv } : {}),
   };
 }
 
