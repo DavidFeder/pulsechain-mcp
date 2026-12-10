@@ -62,6 +62,12 @@ describe("ethereum swap-shaped research", () => {
     expect(feed.pools[0]?.pair_address).toBe(PAIR);
     expect(feed.pools[0]?.volume_usd_h24).toBe(10_001);
     expect(feed.pools[0]?.volume_usd_h1).toBeNull();
+    expect(feed.pools[0]?.volume_usd_m5).toBeNull();
+    expect(feed.pools[0]?.txns_m5).toBeNull();
+    expect(feed.pools[0]?.price_change_m5).toBeNull();
+    expect(feed.pools[0]?.labels).toBeNull();
+    expect(feed.pools[0]?.liquidity_base).toBeNull();
+    expect(feed.pools[0]?.liquidity_quote).toBeNull();
     expect(feed.pools[0]?.price_change_h24).toBeNull();
     expect(feed.pools[0]?.age_days).toBeNull();
     expect(feed.note).toMatch(/not PulseX/i);
@@ -89,10 +95,41 @@ describe("ethereum swap-shaped research", () => {
     expect(recent.activity[0]?.volume_usd_h24).toBe(50);
     expect(recent.activity[0]?.tx_count_h24).toBe(5);
     expect(recent.activity[0]?.txns_h1).toBeNull();
+    expect(recent.activity[0]?.txns_m5).toBeNull();
     expect(recent.activity[0]?.volume_usd_h6).toBeNull();
+    expect(recent.activity[0]?.liquidity_quote).toBeNull();
     expect(recent.count).toBe(0);
     expect(recent.signing).toBe(false);
     expect(recent.filter.scope).toBe("token");
+  });
+
+  it("keeps published m5 windows, labels, and reserves and leaves a missing window null", async () => {
+    vi.stubGlobal("fetch", async () => {
+      return new Response(
+        JSON.stringify([
+          {
+            ...pair({ volume: 20, buys: 2, pairAddress: PAIR }),
+            labels: ["v2"],
+            priceChange: { m5: 0.5, h1: 1 },
+            volume: { h24: 20, m5: 3 },
+            liquidity: { usd: 1000, base: 8, quote: 2 },
+            txns: { h24: { buys: 2, sells: 1 }, m5: { buys: 1, sells: 1 } },
+          },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    const recent = await ethereumRecentActivity(loadConfig({}), { token: AAA, first: 5 });
+    expect(recent.swaps).toEqual([]);
+    expect(recent.activity[0]?.volume_usd_m5).toBe(3);
+    expect(recent.activity[0]?.txns_m5).toEqual({ buys: 1, sells: 1 });
+    expect(recent.activity[0]?.price_change_m5).toBe(0.5);
+    expect(recent.activity[0]?.price_change_h1).toBe(1);
+    expect(recent.activity[0]?.price_change_h6).toBeNull();
+    expect(recent.activity[0]?.labels).toEqual(["v2"]);
+    expect(recent.activity[0]?.liquidity_base).toBe(8);
+    expect(recent.activity[0]?.liquidity_quote).toBe(2);
+    expect(recent.signing).toBe(false);
   });
 
   it("does not score a failed DexScreener read as zero activity", async () => {

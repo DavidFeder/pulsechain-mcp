@@ -540,6 +540,15 @@ export async function getTokenHolders(
   );
 }
 
+export async function getTokenCounters(
+  config: AppConfig,
+  contractAddress: string,
+  read?: ExplorerGetOptions,
+): Promise<{ transfers_count?: string | number | null }> {
+  const addr = assertAddress(contractAddress);
+  return explorerV2Get(config, `/tokens/${addr}/counters`, {}, read);
+}
+
 export async function getTokenInfoV2(
   config: AppConfig,
   contractAddress: string,
@@ -601,6 +610,15 @@ function errMsg(err: unknown): string {
   return "Explorer request failed";
 }
 
+export interface TokenOverviewHolder {
+  address: string;
+  value: string;
+  /** Present only when holderLabels is requested. */
+  is_contract?: boolean | null;
+  name?: string | null;
+  is_verified?: boolean | null;
+}
+
 export interface TokenOverviewData {
   contractAddress: string;
   name?: string | null;
@@ -612,9 +630,24 @@ export interface TokenOverviewData {
   exchangeRate?: string | null;
   circulatingMarketCap?: string | null;
   /** Top holders sample when available (address + value). */
-  topHolders: Array<{ address: string; value: string }>;
+  topHolders: TokenOverviewHolder[];
+  /** Present only when includeCounters is requested. Null when the counters read fails. */
+  transfers_count?: string | null;
   sourcesUsed: string[];
   note: string;
+}
+
+function holderLabelFields(address: TokenHolderItem["address"] | undefined): {
+  is_contract: boolean | null;
+  name: string | null;
+  is_verified: boolean | null;
+} {
+  const name = address?.name;
+  return {
+    is_contract: typeof address?.is_contract === "boolean" ? address.is_contract : null,
+    name: typeof name === "string" && name.trim() !== "" ? name : null,
+    is_verified: typeof address?.is_verified === "boolean" ? address.is_verified : null,
+  };
 }
 
 /**
@@ -624,7 +657,13 @@ export interface TokenOverviewData {
 export async function getTokenOverviewSoft(
   config: AppConfig,
   contractAddress: string,
-  options: { holderLimit?: number } & ExplorerGetOptions = {},
+  options: {
+    holderLimit?: number;
+    /** Ethereum overview only. PulseChain callers omit this. */
+    holderLabels?: boolean;
+    /** Ethereum overview only. PulseChain callers omit this. */
+    includeCounters?: boolean;
+  } & ExplorerGetOptions = {},
 ): Promise<ExplorerSoftResult<TokenOverviewData>> {
   const addr = assertAddress(contractAddress);
   const warnings: string[] = [];
@@ -637,7 +676,8 @@ export async function getTokenOverviewSoft(
   let type: string | null = null;
   let exchangeRate: string | null = null;
   let circulatingMarketCap: string | null = null;
-  const topHolders: Array<{ address: string; value: string }> = [];
+  const topHolders: TokenOverviewHolder[] = [];
+  const withLabels = options.holderLabels === true;
 
   try {
     const info = await getTokenInfo(config, addr, options);
@@ -693,7 +733,13 @@ export async function getTokenOverviewSoft(
     if (holders?.items?.length) {
       for (const h of holders.items.slice(0, holderLimit)) {
         const a = h.address?.hash;
-        if (a) topHolders.push({ address: a, value: String(h.value ?? "0") });
+        if (a) {
+          topHolders.push({
+            address: a,
+            value: String(h.value ?? "0"),
+            ...(withLabels ? holderLabelFields(h.address) : {}),
+          });
+        }
       }
       sourcesUsed.push("explorer_v2_holders");
     }
@@ -716,6 +762,9 @@ export async function getTokenOverviewSoft(
               topHolders.push({
                 address: a,
                 value: String(r.value ?? r.balance ?? "0"),
+                ...(withLabels
+                  ? { is_contract: null, name: null, is_verified: null }
+                  : {}),
               });
             }
           }
@@ -724,6 +773,19 @@ export async function getTokenOverviewSoft(
       }
     } catch (err2) {
       warnings.push(`getTokenHoldersModule: ${errMsg(err2)}`);
+    }
+  }
+
+  let transfersCount: string | null | undefined;
+  if (options.includeCounters === true) {
+    try {
+      const counters = await getTokenCounters(config, addr, options);
+      const raw = counters?.transfers_count;
+      transfersCount = raw == null || String(raw).trim() === "" ? null : String(raw);
+      sourcesUsed.push("explorer_v2_counters");
+    } catch (err) {
+      warnings.push(`getTokenCounters: ${errMsg(err)}`);
+      transfersCount = null;
     }
   }
 
@@ -750,6 +812,7 @@ export async function getTokenOverviewSoft(
       exchangeRate,
       circulatingMarketCap,
       topHolders,
+      ...(transfersCount !== undefined ? { transfers_count: transfersCount } : {}),
       sourcesUsed,
       note:
         `BlockScout public explorer data (${explorerUiHost(options.explorerApi ?? config.explorerApi)}). ` +

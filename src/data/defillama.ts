@@ -715,6 +715,8 @@ export interface EthereumProtocolLeader {
   /** That section's DefiLlama total24h. Not PulseX volume_24h. */
   total_24h: number;
   change_1d: number | null;
+  /** Fees rows only. Omitted when revenue24h is missing. Not summed into the section total. */
+  revenue_24h?: number;
 }
 
 export interface EthereumStablecoinLeader {
@@ -740,6 +742,8 @@ export interface EthereumDefiLlamaFeesSection {
   fees_previous_24h: number | null;
   fees_7d: number | null;
   change_1d: number | null;
+  /** Omitted when the overview has no finite revenue total. Not summed from protocol rows. */
+  revenue_24h?: number;
   protocols: EthereumProtocolLeader[];
   source: "defillama";
   note: string;
@@ -841,7 +845,8 @@ const DEFILLAMA_DEX_NOTE =
   PROTOCOL_LIST_NOTE;
 
 const DEFILLAMA_FEES_NOTE =
-  "DefiLlama Ethereum fees, not a gas quote and not a transaction." +
+  "DefiLlama Ethereum fees, not a gas quote and not a transaction. " +
+  "revenue_24h is included only when a finite figure is published. It is not summed from protocol rows." +
   PROTOCOL_LIST_NOTE;
 
 const DEFILLAMA_STABLECOIN_NOTE =
@@ -885,6 +890,7 @@ function leaderId(value: unknown): string | null {
 export function selectEthereumProtocolLeaders(
   body: unknown,
   cap: number = ETHEREUM_PROTOCOL_LEADER_CAP,
+  options: { revenue?: boolean } = {},
 ): EthereumProtocolLeader[] {
   const rec = asRecord(body);
   const rows = rec && Array.isArray(rec.protocols) ? rec.protocols : [];
@@ -895,12 +901,14 @@ export function selectEthereumProtocolLeaders(
     const total = numOrNull(row.total24h);
     const name = strOrNull(row.displayName) ?? strOrNull(row.name);
     if (total === null || !name) continue;
+    const revenue = options.revenue ? numOrNull(row.revenue24h) : null;
     leaders.push({
       name,
       slug: strOrNull(row.slug),
       category: strOrNull(row.category),
       total_24h: total,
       change_1d: numOrNull(row.change_1d),
+      ...(revenue !== null ? { revenue_24h: revenue } : {}),
     });
   }
   leaders.sort((a, b) => {
@@ -1010,15 +1018,25 @@ function normalizeEthereumDexSection(body: unknown): EthereumDefiLlamaDexSection
   };
 }
 
+function publishedRevenueTotal(body: unknown): number | null {
+  const named = finiteOverviewField(body, "totalRevenue24h");
+  if (named !== null) return named;
+  return finiteOverviewField(body, "revenue24h");
+}
+
 function normalizeEthereumFeesSection(
   body: unknown,
 ): EthereumDefiLlamaFeesSection {
+  const revenue = publishedRevenueTotal(body);
   return {
     fees_24h: finiteOverviewField(body, "total24h"),
     fees_previous_24h: finiteOverviewField(body, "total48hto24h"),
     fees_7d: finiteOverviewField(body, "total7d"),
     change_1d: finiteOverviewField(body, "change_1d"),
-    protocols: selectEthereumProtocolLeaders(body),
+    ...(revenue !== null ? { revenue_24h: revenue } : {}),
+    protocols: selectEthereumProtocolLeaders(body, ETHEREUM_PROTOCOL_LEADER_CAP, {
+      revenue: true,
+    }),
     source: "defillama",
     note: DEFILLAMA_FEES_NOTE,
   };

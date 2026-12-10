@@ -1324,6 +1324,12 @@ describe("ethereum WETH rankings", () => {
     expect(row).not.toHaveProperty("txns_h6");
     expect(row?.market_cap).toBe(5_000_000);
     expect(row?.fdv).toBe(6_000_000);
+    expect(row).not.toHaveProperty("volume_usd_m5");
+    expect(row).not.toHaveProperty("txns_m5");
+    expect(row).not.toHaveProperty("price_change_m5");
+    expect(row).not.toHaveProperty("labels");
+    expect(row).not.toHaveProperty("liquidity_base");
+    expect(row).not.toHaveProperty("liquidity_quote");
     expect(row?.pair_created_at).toBe(createdSeconds * 1000);
     expect(row?.age_days).toBeGreaterThan(9);
     expect(row?.age_days).toBeLessThan(11);
@@ -1347,6 +1353,52 @@ describe("ethereum WETH rankings", () => {
     );
     expect(sparseRanked.pairs[0]).not.toHaveProperty("market_cap");
     expect(sparseRanked.pairs[0]).not.toHaveProperty("fdv");
+  });
+
+  it("keeps published m5 windows, labels, and reserves and omits a missing one", async () => {
+    const { FORK_WETH_ADDRESS } = await import("../src/constants.js");
+    const pair = {
+      chainId: "ethereum",
+      dexId: "uniswap",
+      url: "https://dexscreener.com/ethereum/pair",
+      pairAddress: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      labels: ["v3"],
+      baseToken: {
+        address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        name: "Bee",
+        symbol: "BEE",
+      },
+      quoteToken: {
+        address: FORK_WETH_ADDRESS,
+        name: "WETH",
+        symbol: "WETH",
+      },
+      priceUsd: "2",
+      priceChange: { m5: -0.1, h1: 0.4, h24: 4.5 },
+      volume: { h24: 80, m5: 1.5 },
+      liquidity: { usd: 1000, base: 10, quote: 20 },
+      txns: { h24: { buys: 2, sells: 1 }, m5: { buys: 1, sells: 0 } },
+    };
+    const fetchImpl = vi.fn(async () => {
+      return new Response(JSON.stringify([pair]), { status: 200 });
+    });
+    const { ethereumTopPairs } = await import("../src/tools/analytics/ethereumRankings.js");
+    const ranked = await ethereumTopPairs(
+      { httpTimeoutMs: 1000 },
+      { limit: 5 },
+      { fetchImpl: fetchImpl as unknown as typeof fetch, skipSpacing: true },
+    );
+    const row = ranked.pairs[0];
+    expect(row?.volume_usd_m5).toBe(1.5);
+    expect(row?.txns_m5).toEqual({ buys: 1, sells: 0 });
+    expect(row?.price_change_m5).toBe(-0.1);
+    expect(row?.price_change_h1).toBe(0.4);
+    expect(row).not.toHaveProperty("price_change_h6");
+    expect(row?.labels).toEqual(["v3"]);
+    expect(row?.liquidity_base).toBe(10);
+    expect(row?.liquidity_quote).toBe(20);
+    expect(ranked.note).toMatch(/m5/);
+    expect(ranked.signing).toBe(false);
   });
 });
 

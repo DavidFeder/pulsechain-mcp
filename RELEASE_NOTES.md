@@ -1,3 +1,16 @@
+# Release notes — pulsechain-mcp 1.2.14
+
+## What shipped (1.2.14)
+
+- Ethereum `get_top_pairs`, `get_smart_money_feed`, `get_recent_swaps`, `get_token_price`, and `get_token_liquidity` include published DexScreener m5 volume and transaction windows, shorter price changes, pair labels, and base and quote liquidity. A missing figure is omitted on rankings and stays null on activity, price, and liquidity. This is not a new DEX client and not PulseX.
+- `get_market_overview` with `chain=ethereum` adds `revenue_24h` on the fees section and on a protocol row only when DefiLlama publishes a finite figure. It is not summed from protocol rows. Chart series are not copied. A missing figure is omitted. PulseX volume stays empty.
+- `blockscout_token_overview` with `chain=ethereum` adds holder `name`, `is_contract`, and `is_verified`, plus `transfers_count`, when the public explorer reports them. A missing label or counter stays null. Omit `chain` and the PulseChain holder rows stay address and value only.
+- `get_holder_leagues` with `chain=ethereum` includes a public holder name and verification flag when the explorer reports them.
+- `get_token_info` with `chain=ethereum` adds `contract_creator` and `creation_tx_hash` from the public creation record. A missing record stays null and does not clear name, symbol, or supply.
+- `omnibridge_info` adds `defaultLimits` (public address(0) limit slots, not a token's limits and not inflow), `wplsContract` on a PLS mediator (wrapped PLS, not an e* token), `feeManagerRewards` from `rewardAddressList`, and `tokenFactoryImage` from `tokenImage()` (the factory template, not a bridged token). An optional `messageId` adds `alreadyProcessed` from `isAlreadyProcessed` on the collected signature count. Calldata and signature bytes are not returned.
+- `bridged_token_lookup` adds `bridgedContract` (`bridgeContract`, version, interface version, and `mintingFinished`) on the bridged token. `bridgeContract` does not replace the resolved address. pHEX remains the preferred HEX exception. The same-address state-fork copy stays distinct from the bridged e* token.
+- No new tool names. No signing, relay, or transaction construction. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.13
 
 ## What shipped (1.2.13)
