@@ -1,7 +1,7 @@
 /**
  * Free-tier analytics tools — public data only.
  *
- * Sources: PulseX subgraphs, BlockScout (api.scan.pulsechain.com), viem RPC/multicall.
+ * Sources: PulseX subgraphs, the configured BlockScout explorer, viem RPC/multicall.
  * Does NOT call openpulsechain.com or any private backends.
  *
  * Tool names match openpulsechain free-tier parity (underscore form):
@@ -15,7 +15,7 @@ import { decodeAbiParameters, type Address, type Hex } from "viem";
 import type { McpServer } from "@modelcontextprotocol/server";
 import {
   CORE_TOKENS,
-  DEFAULT_EXPLORER_UI,
+  explorerUiBaseFromApi,
   WPLS_ADDRESS,
   DAI_ADDRESS,
   FORK_DAI_ADDRESS,
@@ -310,7 +310,7 @@ export function registerFreeTierAnalyticsTools(
         subgraphTokenError,
         pairsFailed,
         pairsError,
-        explorerUiBase: DEFAULT_EXPLORER_UI,
+        explorerUiBase: explorerUiBaseFromApi(cfg.explorerApi),
       });
 
       if (!assembled.found) {
@@ -1207,7 +1207,7 @@ export function registerFreeTierAnalyticsTools(
         method: "BlockScout holders + PulseX price → USD tiers",
         confidence: holders.length > 0 && priceUsd > 0 ? "medium" : "low",
         subgraph: version,
-        source: "api.scan.pulsechain.com + PulseX subgraph",
+        source: `${new URL(cfg.explorerApi).host} + PulseX subgraph`,
       });
     },
   });

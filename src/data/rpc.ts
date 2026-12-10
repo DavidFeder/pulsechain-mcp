@@ -2,6 +2,7 @@ import {
   createPublicClient,
   formatEther,
   type Address,
+  type Chain,
   type EstimateGasParameters,
   type Hex,
   type PublicClient,
@@ -10,8 +11,11 @@ import {
 import { pulsechain, pulsechainV4 } from "viem/chains";
 import {
   DEFAULT_EXPLORER_API,
+  DEFAULT_EXPLORER_UI,
   DEFAULT_PULSEX_SUBGRAPH_V1,
   DEFAULT_PULSEX_SUBGRAPH_V2,
+  DEFAULT_TESTNET_EXPLORER_API,
+  DEFAULT_TESTNET_PULSEX_SUBGRAPH_V1,
 } from "../constants.js";
 import type { AppConfig, NetworkMismatchInfo } from "../types.js";
 import { RpcError, mapUnknownError } from "../utils/errors.js";
@@ -37,7 +41,7 @@ function clientCacheKey(config: AppConfig): string {
 }
 
 /** viem chain for this config — used by both public reads and wallet signing. */
-export function chainForConfig(config: Pick<AppConfig, "network">) {
+export function chainForConfig(config: Pick<AppConfig, "network">): Chain {
   return config.network === "testnet" ? pulsechainV4 : pulsechain;
 }
 
@@ -46,8 +50,14 @@ export function chainIdForConfig(config: Pick<AppConfig, "network">): number {
   return chainForConfig(config).id;
 }
 
+function urlHost(value: string): string {
+  return new URL(value).host;
+}
+
 export const TESTNET_MAINNET_DEFAULTS_WARNING =
-  "PULSECHAIN_NETWORK=testnet (chain 943) but explorer and/or PulseX subgraph URLs still use the mainnet hosts (scan.pulsechain.com / graph.pulsechain.com). Official testnet defaults are api.scan.v4.testnet.pulsechain.com and graph.v4.testnet.pulsechain.com — set PULSECHAIN_EXPLORER_API and PULSEX_SUBGRAPH_V1/V2, or omit them so loadConfig applies those testnet defaults.";
+  "PULSECHAIN_NETWORK=testnet (chain 943) but explorer and/or PulseX subgraph URLs still use the mainnet hosts (" +
+  `${urlHost(DEFAULT_EXPLORER_UI)} / ${urlHost(DEFAULT_PULSEX_SUBGRAPH_V1)}). Official testnet defaults are ` +
+  `${urlHost(DEFAULT_TESTNET_EXPLORER_API)} and ${urlHost(DEFAULT_TESTNET_PULSEX_SUBGRAPH_V1)} — set PULSECHAIN_EXPLORER_API and PULSEX_SUBGRAPH_V1/V2, or omit them so loadConfig applies those testnet defaults.`;
 
 /**
  * When testnet still points explorer/subgraph at shipped mainnet defaults.

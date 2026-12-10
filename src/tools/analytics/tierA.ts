@@ -32,7 +32,7 @@ import {
   prepareSwitchSwap,
   type SwitchQuoteData,
 } from "../../data/switch.js";
-import { tokenLabelFields } from "../../constants.js";
+import { explorerUiHost, tokenLabelFields } from "../../constants.js";
 import { mainnetOnlyAggregatorWarnings } from "../../data/rpc.js";
 import type { AppConfig } from "../../types.js";
 import { ok } from "../../utils/result.js";
@@ -72,7 +72,8 @@ export function registerTierATools(
     name: "blockscout_token_overview",
     description:
       "Richer BlockScout token overview for a PRC-20: metadata, supply/holders counters, " +
-      "and a top-holders sample when available. Public scan.pulsechain.com (v1+v2); " +
+      "and a top-holders sample when available. Public " +
+      `${explorerUiHost(config.explorerApi)} (v1+v2); ` +
       "fail-soft with source labels. Not a price oracle.",
     category: "analytics",
     inputSchema: {

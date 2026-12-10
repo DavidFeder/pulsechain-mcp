@@ -3,7 +3,7 @@
  * No network I/O — unit-testable offline.
  */
 
-import { tokenLabelFields } from "../../constants.js";
+import { DEFAULT_EXPLORER_UI, tokenLabelFields } from "../../constants.js";
 
 export function num(value: unknown, fallback = 0): number {
   if (value === null || value === undefined || value === "") return fallback;
@@ -948,8 +948,7 @@ export function buildTokenInfoPayload(params: {
     (!hasToken && (hasCatalog || hasExplorer || hasV2));
 
   const explorerBase =
-    params.explorerUiBase?.replace(/\/$/, "") ??
-    "https://scan.pulsechain.com";
+    params.explorerUiBase?.replace(/\/$/, "") ?? DEFAULT_EXPLORER_UI;
 
   const mappedPairs = rankedPairs.map((p) => {
     const t0 = tokenLabelFields(p.token0?.id ?? "");

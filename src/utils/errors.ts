@@ -32,12 +32,12 @@ export class RpcError extends AppError {
 }
 
 export class ExplorerError extends AppError {
-  constructor(message: string, status?: number) {
-    super(
-      `Explorer API error: ${message}. Base: api.scan.pulsechain.com (BlockScout).`,
-      "EXPLORER_ERROR",
-      status,
-    );
+  constructor(message: string, status?: number, base?: string) {
+    const where =
+      base && base.length > 0
+        ? `Base: ${base} (BlockScout-compatible). Set PULSECHAIN_EXPLORER_API to override.`
+        : `Check PULSECHAIN_EXPLORER_API (BlockScout-compatible explorer base).`;
+    super(`Explorer API error: ${message}. ${where}`, "EXPLORER_ERROR", status);
     this.name = "ExplorerError";
   }
 }

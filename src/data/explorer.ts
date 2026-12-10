@@ -1,3 +1,4 @@
+import { explorerUiHost } from "../constants.js";
 import type { AppConfig } from "../types.js";
 import { ExplorerError, TimeoutError } from "../utils/errors.js";
 import { httpFetch, isAbortError } from "../utils/httpFetch.js";
@@ -28,8 +29,17 @@ export function buildExplorerUrl(
   return url.toString();
 }
 
+function explorerFailure(
+  config: AppConfig,
+  message: string,
+  status?: number,
+): ExplorerError {
+  return new ExplorerError(message, status, config.explorerApi);
+}
+
 /**
- * BlockScout REST client for api.scan.pulsechain.com
+ * BlockScout REST client. Requests use `config.explorerApi`
+ * (`PULSECHAIN_EXPLORER_API`; mainnet default is `DEFAULT_EXPLORER_API`).
  * Compatible with Etherscan-style module/action query API.
  * Docs: https://api.scan.pulsechain.com/api-docs
  */
@@ -49,14 +59,14 @@ export async function explorerGet<T = unknown>(
     );
 
     if (!res.ok) {
-      throw new ExplorerError(`HTTP ${res.status} for ${url}`, res.status);
+      throw explorerFailure(config, `HTTP ${res.status} for ${url}`, res.status);
     }
 
     let body: ExplorerResponse<T>;
     try {
       body = (await res.json()) as ExplorerResponse<T>;
     } catch {
-      throw new ExplorerError("Invalid JSON response from explorer API");
+      throw explorerFailure(config, "Invalid JSON response from explorer API");
     }
 
     // BlockScout / Etherscan style: status "0" indicates error, with some soft cases
@@ -71,7 +81,7 @@ export async function explorerGet<T = unknown>(
         // Return empty-ish result rather than throwing
         return (Array.isArray(body.result) ? body.result : []) as T;
       }
-      throw new ExplorerError(body.message || "Explorer API error");
+      throw explorerFailure(config, body.message || "Explorer API error");
     }
 
     return body.result;
@@ -81,7 +91,8 @@ export async function explorerGet<T = unknown>(
     if (isAbortError(err)) {
       throw new TimeoutError("explorer API", timeoutMs);
     }
-    throw new ExplorerError(
+    throw explorerFailure(
+      config,
       err instanceof Error ? err.message : "Explorer request failed",
     );
   }
@@ -363,7 +374,7 @@ export async function getContractAbi(
 
 // ---------------------------------------------------------------------------
 // BlockScout REST v2 (holders, richer token metadata)
-// Base: https://api.scan.pulsechain.com/api/v2/...
+// v2 root is derived from config.explorerApi (…/api → …/api/v2).
 // ---------------------------------------------------------------------------
 
 function explorerV2Base(config: AppConfig): string {
@@ -396,7 +407,8 @@ export async function explorerV2Get<T = unknown>(
       { timeoutMs, retry429: "get" },
     );
     if (!res.ok) {
-      throw new ExplorerError(
+      throw explorerFailure(
+        config,
         `HTTP ${res.status} for BlockScout v2 ${path}`,
         res.status,
       );
@@ -408,7 +420,8 @@ export async function explorerV2Get<T = unknown>(
     if (isAbortError(err)) {
       throw new TimeoutError("explorer API v2", timeoutMs);
     }
-    throw new ExplorerError(
+    throw explorerFailure(
+      config,
       err instanceof Error ? err.message : "Explorer v2 request failed",
     );
   }
@@ -655,7 +668,7 @@ export async function getTokenOverviewSoft(
       topHolders,
       sourcesUsed,
       note:
-        "BlockScout public explorer data (scan.pulsechain.com). " +
+        `BlockScout public explorer data (${explorerUiHost(config.explorerApi)}). ` +
         "Holder lists and counters can lag; not a price oracle.",
     },
   };

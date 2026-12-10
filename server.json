@@ -1,0 +1,100 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.DavidFeder/pulsechain-mcp",
+  "title": "PulseChain MCP",
+  "description": "PulseChain MCP server for AI agents and local encrypted wallets",
+  "websiteUrl": "https://www.validatorstore.com/mcp-wallet",
+  "repository": {
+    "url": "https://github.com/DavidFeder/pulsechain-mcp",
+    "source": "github"
+  },
+  "version": "1.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "pulsechain-mcp",
+      "version": "1.1.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "PULSECHAIN_RPC_URLS",
+          "description": "Comma- or newline-separated PulseChain JSON-RPC URLs, tried in order. Unset uses the public mainnet list (or the testnet list when PULSECHAIN_NETWORK=testnet)."
+        },
+        {
+          "name": "PULSECHAIN_RPC_URL",
+          "description": "Legacy single JSON-RPC URL. When set, it is prepended to PULSECHAIN_RPC_URLS unless it is already first."
+        },
+        {
+          "name": "PULSECHAIN_NETWORK",
+          "description": "mainnet (default, chain 369) or testnet (chain 943). Selects default RPC, explorer, and PulseX subgraph URLs when those variables are unset."
+        },
+        {
+          "name": "PULSECHAIN_TESTNET_RPC_URLS",
+          "description": "Optional RPC list used when PULSECHAIN_NETWORK=testnet and PULSECHAIN_RPC_URLS / PULSECHAIN_RPC_URL are unset."
+        },
+        {
+          "name": "PULSECHAIN_EXPLORER_API",
+          "description": "BlockScout-compatible explorer API base. Mainnet default is https://api.scan.pulsechain.com/api. Testnet default, when unset, is https://api.scan.v4.testnet.pulsechain.com/api."
+        },
+        {
+          "name": "PULSEX_SUBGRAPH_V1",
+          "description": "PulseX V1 subgraph URL. Unset uses the public mainnet or testnet endpoint for PULSECHAIN_NETWORK."
+        },
+        {
+          "name": "PULSEX_SUBGRAPH_V2",
+          "description": "PulseX V2 subgraph URL. Unset uses the public mainnet or testnet endpoint for PULSECHAIN_NETWORK."
+        },
+        {
+          "name": "HTTP_TIMEOUT_MS",
+          "description": "Timeout in milliseconds for explorer, subgraph, and per-RPC HTTP requests. Default 30000. Minimum 1000."
+        },
+        {
+          "name": "PULSECHAIN_TOOL_PROFILE",
+          "description": "slim (default) hides the deprecated pulsechain_* chain aliases. full registers them."
+        },
+        {
+          "name": "AGENT_WALLET_ENABLED",
+          "description": "false (default) is research-only and does not sign. true opts in to signing and requires AGENT_WALLET_MASTER_KEY. Accepted values: true, false, 1, 0."
+        },
+        {
+          "name": "AGENT_WALLET_MASTER_KEY",
+          "description": "AES key for encrypted agent wallets. Required only when AGENT_WALLET_ENABLED=true. Prefer 64 hex characters. Do not commit it or paste it into chat. From a source checkout, use scripts/start-wallet-mcp.mjs and a gitignored .env.wallet.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "AGENT_WALLET_DIR",
+          "description": "Directory for encrypted wallet files. Default ./data/wallets. Use one directory per process."
+        },
+        {
+          "name": "AGENT_WALLET_MULTIPROC_STRICT",
+          "description": "When wallets are on, unset refuses writes if another live process owns AGENT_WALLET_DIR. Set false or 0 for warn-only. Research-only unset stays false."
+        },
+        {
+          "name": "AGENT_WALLET_MRTR_SECRET",
+          "description": "Optional leftover HMAC secret. Unused for wallet writes. If set, it must be at least 32 bytes of UTF-8. Do not reuse AGENT_WALLET_MASTER_KEY.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "SWITCH_API_KEY",
+          "description": "Optional Switch.win aggregator API key for switch_quote and switch_prepare_swap. Leave unset to use keyless Piteas quotes.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "LOG_LEVEL",
+          "description": "stderr log level: debug, info (default), warn, or error. Logs never use stdout."
+        },
+        {
+          "name": "HTTP_TRANSPORT_PORT",
+          "description": "If set, serve local Streamable HTTP on 127.0.0.1 at this port instead of stdio. Leave unset for Claude Desktop, Cursor, and other stdio hosts."
+        }
+      ]
+    }
+  ]
+}

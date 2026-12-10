@@ -453,6 +453,31 @@ describe("getContractCreation / getTokenInfo surface ExplorerError for soft-fail
   });
 });
 
+describe("configured explorer base", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("names PULSECHAIN_EXPLORER_API in ExplorerError", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: false,
+        status: 502,
+        json: async () => ({}),
+      })),
+    );
+    const cfg: AppConfig = {
+      ...baseConfig,
+      explorerApi: "https://custom-scan.example/api",
+    };
+    await expect(
+      explorerGet(cfg, { module: "account", action: "balance" }),
+    ).rejects.toThrow(/https:\/\/custom-scan\.example\/api/);
+  });
+});
+
 describe("explorerLogsWindow", () => {
   it("marks truncated when length hits offset", () => {
     const logs = [{ id: 1 }, { id: 2 }];

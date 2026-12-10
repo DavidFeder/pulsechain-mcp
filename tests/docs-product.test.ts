@@ -17,11 +17,18 @@ describe("human README front door (docs product)", () => {
   it("is short, ask-your-agent first, and points only to bootstrap for agents", () => {
     const readme = read("README.md");
     const lines = readme.split(/\r?\n/).length;
-    expect(lines).toBeLessThan(55);
+    // Install samples (npx configs) live in the human README. Keep the deep
+    // operator catalog out; this cap is the guard.
+    expect(lines).toBeLessThan(160);
     expect(readme).toMatch(/## Features/i);
     expect(readme).toMatch(/## Setup \(humans\)|ask your AI agent/i);
     expect(readme).toMatch(/Ask your AI agent to finish setup|ask your AI agent to finish/i);
     expect(readme).toMatch(/docs\/BOOTSTRAP\.md/);
+    expect(readme).toMatch(/npx -y pulsechain-mcp/);
+    expect(readme).toMatch(/PULSECHAIN_EXPLORER_API/);
+    expect(readme).toMatch(/Claude Desktop/);
+    expect(readme).toMatch(/Cursor/);
+    expect(readme).not.toMatch(/Version `\d+\.\d+\.\d+`/);
     expect(readme).toMatch(/If you are an AI agent/i);
     // Client samples live under examples/; human README may omit the path and
     // point agents only at BOOTSTRAP (which lists the samples).
@@ -67,11 +74,32 @@ describe("human README front door (docs product)", () => {
     }
   });
 
-  it("version pin matches package and SERVER_VERSION", () => {
-    const pkg = JSON.parse(read("package.json")) as { version: string };
+  it("version pin matches package, SERVER_VERSION, and server.json", () => {
+    const pkg = JSON.parse(read("package.json")) as {
+      version: string;
+      mcpName: string;
+      homepage: string;
+      author: string;
+    };
+    const server = JSON.parse(read("server.json")) as {
+      name: string;
+      version: string;
+      packages: Array<{ version: string; identifier: string }>;
+    };
     expect(pkg.version).toBe(SERVER_VERSION);
-    expect(pkg.version).toBe("1.0.15");
-    expect(read("README.md")).toMatch(new RegExp(SERVER_VERSION.replace(/\./g, "\\.")));
+    expect(pkg.version).toBe("1.1.0");
+    expect(server.version).toBe(pkg.version);
+    expect(server.name).toBe("io.github.DavidFeder/pulsechain-mcp");
+    expect(server.name).toBe(pkg.mcpName);
+    expect(server.packages[0]?.version).toBe(pkg.version);
+    expect(server.packages[0]?.identifier).toBe("pulsechain-mcp");
+    expect(pkg.homepage).toBe("https://www.validatorstore.com/mcp-wallet");
+    expect(pkg.author).toBe("David Feder");
+    expect(read("README.md")).toMatch(/img\.shields\.io\/npm\/v\/pulsechain-mcp/);
+    expect(read("README.md")).not.toMatch(new RegExp(`Version \`${SERVER_VERSION.replace(/\./g, "\\.")}\``));
+    expect(read("docs/OPERATOR.md")).not.toMatch(/pulsechain-mcp:1\.\d+\.\d+/);
+    expect(read("docs/BOOTSTRAP.md")).toMatch(/npx -y pulsechain-mcp/);
+    expect(read("docs/BOOTSTRAP.md")).toMatch(/PULSECHAIN_EXPLORER_API/);
   });
 
   it("env templates + config.ts prefer write-only key path (no recommended console.log recipe)", () => {
@@ -95,7 +123,7 @@ describe("human README front door (docs product)", () => {
       bin: Record<string, string>;
     };
     expect(pkg.files).toEqual(
-      expect.arrayContaining(["dist", "README.md", "LICENSE", "docs", "examples", "scripts"]),
+      expect.arrayContaining(["dist", "README.md", "LICENSE", "docs", "examples", "scripts", "server.json"]),
     );
     expect(pkg.files).not.toEqual(
       expect.arrayContaining(["node_modules", "coverage", "data", "data/wallets"]),
@@ -122,6 +150,10 @@ describe("human README front door (docs product)", () => {
       "agent-wallets",
       "typescript",
       "stdio",
+      "mcp-server",
+      "pls",
+      "wallet",
+      "ai-agent",
     ]) {
       expect(pkg.keywords, kw).toContain(kw);
     }

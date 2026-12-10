@@ -885,6 +885,39 @@ describe("buildTokenInfoPayload soft-fail identity (v0.1.37)", () => {
     expect(result.data.partial).toBe(true);
   });
 
+  it("builds the token explorer link from explorerUiBase", () => {
+    const custom = buildTokenInfoPayload({
+      address: unknown,
+      version: "v2",
+      token: null,
+      pairs: [],
+      explorerMeta: { name: "Mystery", symbol: "MYST", decimals: "18" },
+      v2Meta: null,
+      subgraphTokenFailed: true,
+      explorerUiBase: "https://scan.example.test/",
+    });
+    expect(custom.found).toBe(true);
+    if (!custom.found) return;
+    const links = custom.data.links as { explorer: string };
+    expect(links.explorer).toBe(`https://scan.example.test/token/${unknown}`);
+
+    const fallback = buildTokenInfoPayload({
+      address: unknown,
+      version: "v2",
+      token: null,
+      pairs: [],
+      explorerMeta: { name: "Mystery", symbol: "MYST", decimals: "18" },
+      v2Meta: null,
+      subgraphTokenFailed: true,
+    });
+    expect(fallback.found).toBe(true);
+    if (!fallback.found) return;
+    const fallbackLinks = fallback.data.links as { explorer: string };
+    expect(fallbackLinks.explorer).toBe(
+      `https://scan.pulsechain.com/token/${unknown}`,
+    );
+  });
+
   it("preserves nested pair labels and market fields when token entity present", () => {
     const result = buildTokenInfoPayload({
       address: eusdc,
