@@ -630,8 +630,8 @@ export function registerChainTools(
       "Returns the Ethereum and PulseChain token and PLS mediator addresses, whether implementation() " +
       "shows an upgradeable proxy, the mediator on the other side, and curated bridged-versus-state-fork " +
       "pairs (e* vs the same-address copy, including the pHEX exception), and public AMB views " +
-      "(required confirmations, max gas per tx, required signatures, gas price) plus the mediator " +
-      "request gas limit and fee-manager address. Optional messageId is a public view of whether " +
+      "(required confirmations, max gas per tx, required signatures, gas price, validator contract, " +
+      "deployed block) plus the mediator request gas limit and fee-manager address. Optional messageId is a public view of whether " +
       "that id is stored, failed, or not stored. It is not relayed. " +
       "Does not relay, sign, or send a bridge transaction. PulseChain mediators use the PulseChain RPC. " +
       "Ethereum mediator live fields need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
@@ -658,7 +658,7 @@ export function registerChainTools(
       "the label bridged via OmniBridge, and identity notes that separate the bridged token from the " +
       "same-address state-fork copy (pHEX remains the preferred HEX). Optional amount is a base-unit view " +
       "of withinLimit and withinExecutionLimit. It also reports decimal shift, spent and executed totals, " +
-      "the mediator day, and remaining daily and execution headroom. Does not relay or sign. Works with PulseChain RPC alone.",
+      "the mediator day, remaining daily and execution headroom, and executionMaxPerTx. Does not relay or sign. Works with PulseChain RPC alone.",
     category: "chain",
     inputSchema: {
       address: addressSchema.describe(

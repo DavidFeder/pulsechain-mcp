@@ -671,6 +671,111 @@ export async function ethHolderLeagues(
   };
 }
 
+type EthereumDexPair = {
+  dexId?: string;
+  url?: string;
+  pairAddress?: string;
+  baseToken?: { address: string; name?: string; symbol?: string };
+  quoteToken?: { address: string; name?: string; symbol?: string };
+  priceUsd?: string | null;
+  priceChange?: Record<string, number> | null;
+  volume?: Record<string, number>;
+  liquidity?: { usd?: number | null } | null;
+  marketCap?: number | null;
+};
+
+async function ethereumDexPairs(config: AppConfig, address: Address) {
+  const dex = await getDexScreenerTokens(config, [address], { chainId: "ethereum" });
+  if (!dex.ok) return { pairs: [] as EthereumDexPair[], error: dex.reason };
+  return { pairs: dex.data.pairs as EthereumDexPair[], error: null as string | null };
+}
+
+function sameAddress(left: string | undefined, right: string): boolean {
+  return left?.toLowerCase() === right.toLowerCase();
+}
+
+export async function ethTokenPrice(config: AppConfig, address: Address) {
+  const { pairs, error } = await ethereumDexPairs(config, address);
+  let bestLiquidity = -1;
+  let best: EthereumDexPair | undefined;
+  for (const pair of pairs) {
+    if (!sameAddress(pair.baseToken?.address, address)) continue;
+    const px = Number(pair.priceUsd);
+    if (!Number.isFinite(px) || px <= 0) continue;
+    const liquidity = pair.liquidity?.usd ?? 0;
+    if (liquidity >= bestLiquidity) {
+      bestLiquidity = liquidity;
+      best = pair;
+    }
+  }
+  const priceUsd = best ? Number(best.priceUsd) : null;
+  return {
+    ...ethereumSameAddressFields(address),
+    address: address.toLowerCase(),
+    symbol: best?.baseToken?.symbol ?? null,
+    name: best?.baseToken?.name ?? null,
+    price_usd: priceUsd,
+    price_pls: null,
+    price_change_24h: best?.priceChange?.h24 ?? null,
+    volume_24h: best?.volume?.h24 ?? null,
+    volume_window: best ? "trailing_24h" : null,
+    price_change_window: best ? "trailing_24h" : null,
+    liquidity_usd: best ? (best.liquidity?.usd ?? null) : null,
+    market_cap: best?.marketCap ?? null,
+    pair_address: best?.pairAddress ?? null,
+    dex: best?.dexId ?? null,
+    pair_count: pairs.length,
+    method: "public DexScreener Ethereum pair (base token)",
+    confidence: priceUsd !== null && priceUsd > 0 ? "medium" : "low",
+    source: "dexscreener",
+    source_error: error,
+    identity_note: IDENTITY,
+    note:
+      priceUsd === null
+        ? "No public DexScreener Ethereum pair lists this address as the base token, so no USD price was invented. Omit chain for the PulseChain subgraph price."
+        : "USD price is the deepest public DexScreener Ethereum pair. It is not PulseX derivedUSD and there is no PLS price. Omit chain for the PulseChain call.",
+  };
+}
+
+export async function ethTokenLiquidity(
+  config: AppConfig,
+  address: Address,
+  limit: number,
+) {
+  const { pairs, error } = await ethereumDexPairs(config, address);
+  const rows = pairs.slice(0, limit).map((pair) => ({
+    pair_address: pair.pairAddress ?? null,
+    dex: pair.dexId ?? null,
+    url: pair.url ?? null,
+    token0_address: pair.baseToken?.address ?? null,
+    token0_symbol: pair.baseToken?.symbol ?? null,
+    token1_address: pair.quoteToken?.address ?? null,
+    token1_symbol: pair.quoteToken?.symbol ?? null,
+    liquidity_usd: pair.liquidity?.usd ?? null,
+    volume_usd_h24: pair.volume?.h24 ?? null,
+  }));
+  const known = rows.filter(
+    (row): row is typeof row & { liquidity_usd: number } =>
+      typeof row.liquidity_usd === "number",
+  );
+  const total = known.reduce((sum, row) => sum + row.liquidity_usd, 0);
+  return {
+    ...ethereumSameAddressFields(address),
+    address: address.toLowerCase(),
+    total_liquidity_usd: rows.length > 0 && known.length > 0 ? total : null,
+    pair_count: rows.length,
+    pairs: rows,
+    source: "dexscreener",
+    source_error: error,
+    method: "public DexScreener Ethereum pairs",
+    identity_note: IDENTITY,
+    note:
+      rows.length === 0
+        ? "No public DexScreener Ethereum pairs were found. Liquidity was not scored as zero. Omit chain for PulseX reserves."
+        : "USD liquidity is the public DexScreener pair quote, not PulseX reserveUSD. Omit chain for the PulseChain call.",
+  };
+}
+
 function bestEthereumPriceUsd(
   pairs: Array<{ priceUsd?: string | null; liquidity?: { usd?: number | null } | null }>,
 ): number | null {
