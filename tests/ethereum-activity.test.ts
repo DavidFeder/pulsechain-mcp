@@ -61,6 +61,9 @@ describe("ethereum swap-shaped research", () => {
     expect(feed.pools).toHaveLength(1);
     expect(feed.pools[0]?.pair_address).toBe(PAIR);
     expect(feed.pools[0]?.volume_usd_h24).toBe(10_001);
+    expect(feed.pools[0]?.volume_usd_h1).toBeNull();
+    expect(feed.pools[0]?.price_change_h24).toBeNull();
+    expect(feed.pools[0]?.age_days).toBeNull();
     expect(feed.note).toMatch(/not PulseX/i);
     expect(feed.note).toMatch(/state-fork/);
     expect(JSON.stringify(feed.pools)).not.toMatch(/origin|display_symbol/);
@@ -85,6 +88,8 @@ describe("ethereum swap-shaped research", () => {
     expect(recent.activity).toHaveLength(1);
     expect(recent.activity[0]?.volume_usd_h24).toBe(50);
     expect(recent.activity[0]?.tx_count_h24).toBe(5);
+    expect(recent.activity[0]?.txns_h1).toBeNull();
+    expect(recent.activity[0]?.volume_usd_h6).toBeNull();
     expect(recent.count).toBe(0);
     expect(recent.signing).toBe(false);
     expect(recent.filter.scope).toBe("token");

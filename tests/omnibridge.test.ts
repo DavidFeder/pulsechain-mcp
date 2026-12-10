@@ -50,6 +50,7 @@ const VIEW_ABI = parseAbi([
   "function transactionHash(bytes32) view returns (bytes32)",
   "function messageSender() view returns (address)",
   "function messageSourceChainId() view returns (uint256)",
+  "function allowReentrantRequests() view returns (bool)",
   "function nativeTokenAddress(address) view returns (address)",
   "function requestGasLimit(address) view returns (uint256)",
   "function isRegisteredAsNativeToken(address) view returns (bool)",
@@ -145,6 +146,7 @@ const SEL = {
   gasLimitManager: selector("gasLimitManager"),
   forwardingRules: selector("forwardingRulesManager"),
   tokenFactory: selector("tokenFactory"),
+  reentrant: selector("allowReentrantRequests"),
 } as const;
 
 const FEE_MANAGER = "0x5555555555555555555555555555555555555555";
@@ -165,6 +167,7 @@ type MockOpts = {
   ambDecimalShift?: boolean;
   managers?: boolean;
   executionContext?: boolean;
+  reentrant?: boolean;
 };
 
 const STORED_MESSAGE =
@@ -299,6 +302,10 @@ function callResult(to: string, data: string, opts: MockOpts): string {
   if (sel === SEL.tokenFactory) {
     if (!opts.managers) throw new Error(`unexpected selector ${sel}`);
     return word(ZERO);
+  }
+  if (sel === SEL.reentrant) {
+    if (!opts.reentrant) throw new Error(`unexpected selector ${sel}`);
+    return word("0");
   }
   if (sel === SEL.numAffirmations) {
     if (!opts.messageViews) throw new Error(`unexpected selector ${sel}`);
@@ -563,7 +570,10 @@ describe("omnibridge research tools", () => {
     expect(token?.upgradeabilityOwner).toBe(OWNER);
     expect(token?.gasLimitManager).toBeNull();
     expect(token?.forwardingRulesManager).toBeNull();
+    expect(token?.forwardingRulesManagerOwner).toBeNull();
     expect(token?.tokenFactory).toBeNull();
+    expect(token?.tokenFactoryOwner).toBeNull();
+    expect(token?.amb?.allowReentrantRequests).toBeNull();
     expect(token?.amb?.bridgeMode).toBe("0xb1516c26");
     expect(token?.amb?.bridgeInterfacesVersion).toBe("3.3.0");
     expect(token?.amb?.decimalShift).toBeNull();
@@ -926,6 +936,15 @@ describe("omnibridge research tools", () => {
     expect(withEth.ethereumMediatorLimits?.withinLimit).toBeNull();
     expect(withEth.bridgedLockedBalance?.balance).toBe("100");
     expect(withEth.bridgedLockedBalance?.note).toMatch(/not totalSupply/);
+    expect(withEth.limits?.requestGasLimit).toBe("200000");
+    expect(withEth.limits?.tokenRequestGasLimit).toBe("273");
+    expect(withEth.forkLockedBalance?.token).toBe(FORK_WETH_ADDRESS);
+    expect(withEth.forkLockedBalance?.balance).toBe("100");
+    expect(withEth.forkLockedBalance?.note).toMatch(/not the bridged e\*/);
+    expect(withEth.forkLockedBalance?.note).toMatch(/pHEX/);
+    expect(withEth.mappingProbe.foreignTokenAddress).toBe(FORK_WETH_ADDRESS);
+    expect(withEth.mappingProbe.homeTokenAddress).toBeNull();
+    expect(withEth.mappingProbe.note).toMatch(/does not choose a counterpart/);
     expect(withEth.ethereumMediatorAccounted?.balance).toBe("55");
     expect(withEth.ethereumMediatorAccounted?.note).toMatch(/not ERC-20 balanceOf/);
     expect(withEth.ethereumMediatorAccounted?.note).toMatch(/not inflow/);
@@ -1041,7 +1060,10 @@ describe("omnibridge research tools", () => {
     ).toBe(true);
     expect(token?.gasLimitManagerState?.note).toMatch(/unset/);
     expect(token?.forwardingRulesManager).toBe(getAddress(FORWARDING_RULES_MANAGER));
+    expect(token?.forwardingRulesManagerOwner).toBe(OWNER);
+    expect(token?.gasLimitManagerState?.owner).toBe(OWNER);
     expect(token?.tokenFactory).toBeNull();
+    expect(token?.tokenFactoryOwner).toBeNull();
     expect(JSON.stringify(info)).not.toMatch(/apikey|private key/i);
     const looked = await bridgedTokenLookup(loadConfig({}), FORK_WETH_ADDRESS);
     expect(looked.forwarding.pulsechain).toBeNull();

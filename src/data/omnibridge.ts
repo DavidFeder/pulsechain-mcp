@@ -116,6 +116,7 @@ const MEDIATOR_ABI = parseAbi([
   "function messageSourceChainId() view returns (uint256)",
   "function nativeTokenAddress(address) view returns (address)",
   "function messageId() view returns (bytes32)",
+  "function allowReentrantRequests() view returns (bool)",
   "function owner() view returns (address)",
   "function validatorCount() view returns (uint256)",
   "function validators(uint256) view returns (address)",
@@ -309,6 +310,8 @@ export interface MediatorStatus {
     messageSender: Address | null;
     /** In-flight source chain. Null when the view is absent. Not a historical chain id. */
     messageSourceChainId: string | null;
+    /** Public allowReentrantRequests(). Null when the view is absent. Not a relay. */
+    allowReentrantRequests: boolean | null;
     validators: AmbValidatorSet | null;
     note: string;
   };
@@ -323,6 +326,7 @@ export interface MediatorStatus {
   /** Public ceilings on the gas-limit manager. Null when that manager is absent. */
   gasLimitManagerState?: {
     manager: Address;
+    owner: Address | null;
     defaultGasLimit: string | null;
     selectors: Array<{
       name: string;
@@ -333,7 +337,11 @@ export interface MediatorStatus {
     note: string;
   } | null;
   forwardingRulesManager?: Address | null;
+  /** owner() on the forwarding-rules manager. Null when that manager or the view is absent. */
+  forwardingRulesManagerOwner?: Address | null;
   tokenFactory?: Address | null;
+  /** owner() on the token factory. Null when that factory or the view is absent. */
+  tokenFactoryOwner?: Address | null;
   bridgeInterfacesVersion?: string | null;
 }
 
@@ -440,6 +448,7 @@ async function readGasLimitManagerState(
   manager: Address | null,
 ) {
   if (!manager) return null;
+  const managerOwner = nonZero(await tryView<Address>(client, manager, "owner"));
   const defaultGas = await tryView<bigint>(client, manager, "requestGasLimit");
   const selectors = [];
   for (const row of BRIDGE_EXECUTION_SELECTORS) {
@@ -456,6 +465,7 @@ async function readGasLimitManagerState(
   }
   return {
     manager,
+    owner: managerOwner,
     defaultGasLimit: defaultGas?.toString() ?? null,
     selectors,
     note: GAS_MANAGER_NOTE,
@@ -567,10 +577,14 @@ async function readInterestState(
   const amount = implementation
     ? await tryView<bigint>(client, implementation, "interestAmount", [token])
     : undefined;
+  const implementationOwner = implementation
+    ? nonZero(await tryView<Address>(client, implementation, "owner"))
+    : null;
   return {
     mediator,
     token,
     implementation,
+    implementationOwner,
     minCashThreshold: minCash?.toString() ?? null,
     investedAmount: invested?.toString() ?? null,
     isInterestSupported: supported ?? null,
@@ -651,6 +665,16 @@ async function readMediator(
   const tokenFactory = live
     ? nonZero(await tryView<Address>(client, address, "tokenFactory"))
     : undefined;
+  const tokenFactoryOwner = !live
+    ? undefined
+    : tokenFactory
+      ? nonZero(await tryView<Address>(client, tokenFactory, "owner"))
+      : null;
+  const forwardingRulesManagerOwner = !live
+    ? undefined
+    : forwardingRulesManager
+      ? nonZero(await tryView<Address>(client, forwardingRulesManager, "owner"))
+      : null;
   const interfaces = live
     ? await tryView<readonly [bigint, bigint, bigint]>(
         client,
@@ -696,7 +720,9 @@ async function readMediator(
     gasLimitManager,
     gasLimitManagerState,
     forwardingRulesManager,
+    forwardingRulesManagerOwner,
     tokenFactory,
+    tokenFactoryOwner,
     bridgeInterfacesVersion: live ? formatBridgeVersion(interfaces) : undefined,
   };
 }
@@ -747,6 +773,11 @@ async function readAmb(client: PublicClient, bridge: Address) {
     bridge,
     "messageSourceChainId",
   );
+  const allowReentrant = await tryView<boolean>(
+    client,
+    bridge,
+    "allowReentrantRequests",
+  );
   const validators = validator ? await readValidators(client, validator) : null;
   return {
     address: bridge,
@@ -765,8 +796,9 @@ async function readAmb(client: PublicClient, bridge: Address) {
     decimalShift: decimalShift?.toString() ?? null,
     messageSender,
     messageSourceChainId: messageSourceChainId?.toString() ?? null,
+    allowReentrantRequests: allowReentrant ?? null,
     validators,
-    note: "Public AMB views on the mediator bridgeContract, including the validator set, bridge mode, and the source and destination chain ids. The decimal shift is the AMB global view, not the per-token mediator shift. messageSender and messageSourceChainId are the in-flight execution context, not a historical sender. Not a relay and not a transaction.",
+    note: "Public AMB views on the mediator bridgeContract, including the validator set, bridge mode, allowReentrantRequests, and the source and destination chain ids. The decimal shift is the AMB global view, not the per-token mediator shift. messageSender and messageSourceChainId are the in-flight execution context, not a historical sender. Not a relay and not a transaction.",
   };
 }
 
@@ -1269,6 +1301,7 @@ async function readLimits(
     [token],
   );
   const shift = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "decimalShift", [token]);
+  const mediatorGas = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "requestGasLimit");
   const tokenGas = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "requestGasLimit", [
     token,
   ]);
@@ -1326,6 +1359,7 @@ async function readLimits(
     registered === undefined &&
     shift === undefined &&
     tokenGas === undefined &&
+    mediatorGas === undefined &&
     spent === undefined &&
     executed === undefined &&
     day === undefined &&
@@ -1345,6 +1379,7 @@ async function readLimits(
     maxAvailablePerTx: maxAvailable?.toString() ?? null,
     executionMaxPerTx: executionMax?.toString() ?? null,
     decimalShift: shift?.toString() ?? null,
+    requestGasLimit: mediatorGas?.toString() ?? null,
     tokenRequestGasLimit: tokenGas?.toString() ?? null,
     totalSpentPerDay: spent?.toString() ?? null,
     totalExecutedPerDay: executed?.toString() ?? null,
@@ -1354,7 +1389,7 @@ async function readLimits(
     withinExecutionLimit: withinExecution ?? null,
     dailyRemaining: remaining(daily, spent),
     executionRemaining: remaining(execution, executed),
-    note: "Contract views on the PulseChain token mediator. Remaining amounts are limit minus spent or executed for the current mediator day. When a 1-arg totalSpentPerDay or totalExecutedPerDay view is absent and getCurrentDay() answered, the 2-arg view is used for that day. A missing view stays null. executionMaxPerTx is the per-transaction execution cap, separate from maxPerTx. tokenRequestGasLimit is requestGasLimit(token), separate from the no-arg mediator requestGasLimit, and is not a transaction. Not a fee quote, relay, or transaction. maxAvailablePerTx is the mediator's own view, separate from maxPerTx and from dailyRemaining, and is not a fee quote, relay, or transaction.",
+    note: "Contract views on the PulseChain token mediator. Remaining amounts are limit minus spent or executed for the current mediator day. When a 1-arg totalSpentPerDay or totalExecutedPerDay view is absent and getCurrentDay() answered, the 2-arg view is used for that day. A missing view stays null. executionMaxPerTx is the per-transaction execution cap, separate from maxPerTx. requestGasLimit is the no-arg mediator view. tokenRequestGasLimit is requestGasLimit(token). Neither is a transaction. Not a fee quote, relay, or transaction. maxAvailablePerTx is the mediator's own view, separate from maxPerTx and from dailyRemaining, and is not a fee quote, relay, or transaction.",
   };
 }
 
@@ -1675,6 +1710,10 @@ export async function bridgedTokenLookup(
     pulsechain && !ambiguous && !onChainError
       ? await readBridgedLockedBalance(client, pulsechain)
       : null;
+  const forkLockedBalance =
+    ethereum && !ambiguous && !onChainError
+      ? await readForkLockedBalance(client, ethereum)
+      : null;
   const ethereumMediatorAccounted =
     ethereum && !ambiguous && !onChainError
       ? await readEthereumAccountedBalance(config, ethereum)
@@ -1768,6 +1807,12 @@ export async function bridgedTokenLookup(
     bridgedSupply,
     pulseMediatorBalance,
     bridgedLockedBalance,
+    forkLockedBalance,
+    mappingProbe: {
+      homeTokenAddress: home,
+      foreignTokenAddress: foreign,
+      note: "Raw home mediator views for the query address. Zeros are null. This does not choose a counterpart when both views are set. The same-address state-fork copy is not the bridged e* token. pHEX remains the preferred HEX exception.",
+    },
     ethereumMediatorBalance,
     ethereumMediatorAccounted,
     ethereumMediatorLimits,
@@ -1789,6 +1834,18 @@ export async function bridgedTokenLookup(
           used: false,
           message: ETHEREUM_RPC_NOT_CONFIGURED,
         },
+  };
+}
+
+async function readForkLockedBalance(client: PublicClient, token: Address) {
+  const balance = await tryView<bigint>(client, token, "balanceOf", [
+    HOME_TOKEN_MEDIATOR,
+  ]);
+  return {
+    mediator: HOME_TOKEN_MEDIATOR,
+    token,
+    balance: balance?.toString() ?? null,
+    note: "ERC-20 balanceOf the PulseChain home mediator on the same-address state-fork token. This is not the bridged e* token, not totalSupply, not mediatorBalance, and not inflow or outflow. pHEX remains the preferred HEX exception.",
   };
 }
 

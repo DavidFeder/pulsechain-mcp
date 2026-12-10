@@ -1,3 +1,16 @@
+# Release notes — pulsechain-mcp 1.2.12
+
+## What shipped (1.2.12)
+
+- Ethereum `get_top_pairs`, `get_top_tokens`, `get_smart_money_feed`, and `get_recent_swaps` include published DexScreener h1 and h6 volume, the h24 price change, and pair age. A missing figure is omitted on rankings and stays null on activity. `best_pair_price_change_h24` is the change on the pair with the largest selected metric, not a weighted average. `quotes=major` and the WETH-only default are unchanged. `quotes` is still rejected on PulseChain.
+- `get_token_price` with `chain=ethereum` adds `fdv`, `price_native`, and the quote token of the deepest pair when DexScreener publishes them. A missing figure stays null.
+- `get_token_liquidity` with `chain=ethereum` orders pools by published USD liquidity. `price_usd` is set only when this token is the base token.
+- `get_token_info` with `chain=ethereum` adds `total_supply_raw` from `totalSupply()`, or from the explorer when the RPC read does not answer. A missing supply stays null and is not reported as zero.
+- `get_market_overview` with `chain=ethereum` adds `defillama_bridges`. The protocol list is at most eight rows with a finite 24h figure. Chart series are not copied. A failed read stays null and does not clear TVL. PulseX volume stays empty.
+- `omnibridge_info` adds `allowReentrantRequests` and `owner()` on the token factory, gas-limit manager, and forwarding-rules manager when those contracts are set. A missing view stays null.
+- `bridged_token_lookup` adds the no-arg mediator `requestGasLimit`, `mappingProbe` (raw home and foreign views; both set does not choose a counterpart), interest `implementationOwner`, and `forkLockedBalance` (ERC-20 `balanceOf` the home mediator on the same-address state-fork token). That balance is not the bridged e* token, not total supply, and not inflow. pHEX remains the preferred HEX exception.
+- No new tool names. No signing, relay, or transaction construction. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.11
 
 ## What shipped (1.2.11)

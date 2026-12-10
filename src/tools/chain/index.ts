@@ -637,6 +637,7 @@ export function registerChainTools(
       "(feeManagerContract(), with a feeManager() fallback when that view is absent or zero), feeManagerMode " +
       "(a public getFeeManagerMode view, not a computed fee quote and not a transaction), fee-manager reward address, " +
       "gasLimitManager, forwardingRulesManager, and tokenFactory. " +
+      "allowReentrantRequests is the public AMB flag. tokenFactoryOwner and forwardingRulesManagerOwner are owner() on those contracts when they are set. gasLimitManagerState includes that manager's owner. " +
       "messageSender and messageSourceChainId are the AMB in-flight execution context, not a historical sender. " +
       "Optional messageId is a public view of whether " +
       "that id is stored, failed, or not stored, its messageHash, the storedByteLength of the stored payload, " +
@@ -676,7 +677,9 @@ export function registerChainTools(
       "When a counterpart is resolved and the home mediator answered, it includes registration: " +
       "isRegisteredAsNativeToken, isBridgedTokenDeployAcknowledged, the home mediator bridgedTokenAddress, and nativeTokenAddress. " +
       "nativeTokenAddress is the reverse view of the PulseChain token. Neither address replaces the resolved pair. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception. " +
-      "limits include tokenRequestGasLimit, which is requestGasLimit(token) and is not a transaction. " +
+      "limits include the no-arg requestGasLimit and tokenRequestGasLimit, which is requestGasLimit(token). Neither is a transaction. " +
+      "mappingProbe is the raw home and foreign mediator views and does not choose a counterpart when both are set. " +
+      "forkLockedBalance is balanceOf the home mediator on the same-address state-fork token. It is not the bridged e* balance. " +
       "When the home mediator fee manager is set and a counterpart is resolved, it also returns the public getFee view " +
       "for the Ethereum original (homeToForeign and foreignToHome). The fee manager is feeManagerContract(), or feeManager() when that view is absent. " +
       "That view is not collected, not a relay, and not a transaction. " +

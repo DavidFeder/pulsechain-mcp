@@ -28,13 +28,25 @@ export const ETHEREUM_WETH_ANCHOR = FORK_WETH_ADDRESS;
 const WETH_FORK_NOTE =
   "On PulseChain the same address is the state-fork copy, not bridged WETH.";
 
+const WINDOW_NOTE =
+  "When DexScreener publishes them, rows include h1 and h6 volume, the h24 price change, and pair age. A missing figure is omitted.";
+
+const TOKEN_CHANGE_NOTE =
+  "best_pair_price_change_h24 is the h24 change on the pair with the largest selected metric, not a weighted average.";
+
 const PAIRS_NOTE =
   "DexScreener pools that include Ethereum WETH, not every Ethereum pair and not PulseX. " +
-  WETH_FORK_NOTE;
+  WETH_FORK_NOTE +
+  " " +
+  WINDOW_NOTE;
 
 const TOKENS_NOTE =
   "Tokens that have a DexScreener pool with Ethereum WETH. Not a full-market ranking and not PulseX. " +
-  WETH_FORK_NOTE;
+  WETH_FORK_NOTE +
+  " " +
+  WINDOW_NOTE +
+  " " +
+  TOKEN_CHANGE_NOTE;
 
 const HONEYPOT_NOTE =
   "Heuristic DexScreener screen of pools that include Ethereum WETH. Not an ABI scan and not PulseX. " +
@@ -80,12 +92,16 @@ const EXTENDED_ANCHORS = new Map<string, string>(
 
 const MAJOR_PAIRS_NOTE =
   "DexScreener pools that include Ethereum WETH, USDC, USDT, or DAI, not every Ethereum pair and not PulseX. " +
-  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
+  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens. " +
+  WINDOW_NOTE;
 
 const MAJOR_TOKENS_NOTE =
   "Tokens on the other side of a DexScreener pool with Ethereum WETH, USDC, USDT, or DAI. " +
   "Not a full-market ranking and not PulseX. " +
-  "On PulseChain those anchor addresses are state-fork copies, not bridged e* tokens.";
+  "On PulseChain those anchor addresses are state-fork copies, not bridged e* tokens. " +
+  WINDOW_NOTE +
+  " " +
+  TOKEN_CHANGE_NOTE;
 
 const MAJOR_HONEYPOT_NOTE =
   "Heuristic DexScreener screen of pools that include Ethereum WETH, USDC, USDT, or DAI. " +
@@ -103,12 +119,16 @@ const MAJOR_SCAM_NOTE =
 
 const EXTENDED_PAIRS_NOTE =
   "DexScreener pools that include Ethereum WETH, USDC, USDT, DAI, or WBTC, not every Ethereum pair and not PulseX. " +
-  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
+  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens. " +
+  WINDOW_NOTE;
 
 const EXTENDED_TOKENS_NOTE =
   "Tokens on the other side of a DexScreener pool with Ethereum WETH, USDC, USDT, DAI, or WBTC. " +
   "Not a full-market ranking and not PulseX. " +
-  "On PulseChain those anchor addresses are state-fork copies, not bridged e* tokens.";
+  "On PulseChain those anchor addresses are state-fork copies, not bridged e* tokens. " +
+  WINDOW_NOTE +
+  " " +
+  TOKEN_CHANGE_NOTE;
 
 const EXTENDED_HONEYPOT_METHOD = "DexScreener extended-quote pool screen";
 
@@ -263,7 +283,60 @@ function publicSide(side: DexScreenerPairSummary["baseToken"]): {
   };
 }
 
-export interface EthereumRankedPair {
+export interface EthereumTxnWindow {
+  buys: number | null;
+  sells: number | null;
+}
+
+export interface EthereumPairWindows {
+  price_change_h24?: number;
+  volume_usd_h1?: number;
+  volume_usd_h6?: number;
+  txns_h1?: EthereumTxnWindow;
+  txns_h6?: EthereumTxnWindow;
+  pair_created_at?: number;
+  age_days?: number;
+}
+
+function optionalTxnWindow(
+  pair: DexScreenerPairSummary,
+  key: "h1" | "h6",
+): EthereumTxnWindow | undefined {
+  const window = pair.txns?.[key];
+  if (!window) return undefined;
+  const buys = finiteNumber(window.buys);
+  const sells = finiteNumber(window.sells);
+  if (buys === undefined && sells === undefined) return undefined;
+  return { buys: buys ?? null, sells: sells ?? null };
+}
+
+/**
+ * Published DexScreener windows and pair age. Missing figures are omitted.
+ * pair_created_at is milliseconds. age_days is not scored as zero when creation time is absent.
+ */
+export function ethereumPairWindows(
+  pair: DexScreenerPairSummary,
+  nowMs: number = Date.now(),
+): EthereumPairWindows {
+  const createdMs = pairCreatedMs(pair);
+  const age = createdMs === undefined ? undefined : ageInDays(createdMs, nowMs);
+  const change = finiteNumber(pair.priceChange?.h24);
+  const volumeH1 = finiteNumber(pair.volume?.h1);
+  const volumeH6 = finiteNumber(pair.volume?.h6);
+  const txnsH1 = optionalTxnWindow(pair, "h1");
+  const txnsH6 = optionalTxnWindow(pair, "h6");
+  return {
+    ...(change !== undefined ? { price_change_h24: change } : {}),
+    ...(volumeH1 !== undefined ? { volume_usd_h1: volumeH1 } : {}),
+    ...(volumeH6 !== undefined ? { volume_usd_h6: volumeH6 } : {}),
+    ...(txnsH1 ? { txns_h1: txnsH1 } : {}),
+    ...(txnsH6 ? { txns_h6: txnsH6 } : {}),
+    ...(createdMs !== undefined ? { pair_created_at: createdMs } : {}),
+    ...(age !== undefined ? { age_days: roundDays(age) } : {}),
+  };
+}
+
+export interface EthereumRankedPair extends EthereumPairWindows {
   pair_address: string;
   dex_id: string;
   url: string;
@@ -308,6 +381,7 @@ export function rankEthereumWethPairs(
       ...(volume !== undefined ? { volume_usd_h24: volume } : {}),
       ...(liquidity !== undefined ? { liquidity_usd: liquidity } : {}),
       ...(txCount !== undefined ? { tx_count_h24: txCount } : {}),
+      ...ethereumPairWindows(pair),
     };
   });
 }
@@ -320,6 +394,8 @@ export interface EthereumRankedToken {
   volume_usd_h24?: number;
   liquidity_usd?: number;
   tx_count_h24?: number;
+  /** h24 change on the pair with the largest selected metric. Not volume-weighted. */
+  best_pair_price_change_h24?: number;
 }
 
 export function aggregateEthereumWethTokens(
@@ -331,7 +407,15 @@ export function aggregateEthereumWethTokens(
   const key = metricKey(sort);
   const buckets = new Map<
     string,
-    { address: string; symbol: string; name: string; sum: number; pair_count: number }
+    {
+      address: string;
+      symbol: string;
+      name: string;
+      sum: number;
+      pair_count: number;
+      bestMetric: number;
+      bestChange?: number;
+    }
   >();
 
   for (const pair of pairs) {
@@ -339,6 +423,7 @@ export function aggregateEthereumWethTokens(
     if (!token) continue;
     const metric = ethereumPairMetric(pair, sort);
     if (metric === undefined) continue;
+    const change = finiteNumber(pair.priceChange?.h24);
     const existing = buckets.get(token.address);
     if (!existing) {
       buckets.set(token.address, {
@@ -347,11 +432,18 @@ export function aggregateEthereumWethTokens(
         name: token.name,
         sum: metric,
         pair_count: 1,
+        bestMetric: metric,
+        ...(change !== undefined ? { bestChange: change } : {}),
       });
       continue;
     }
     existing.sum += metric;
     existing.pair_count += 1;
+    if (metric > existing.bestMetric) {
+      existing.bestMetric = metric;
+      if (change !== undefined) existing.bestChange = change;
+      else delete existing.bestChange;
+    }
     if (!existing.symbol && token.symbol) existing.symbol = token.symbol;
     if (!existing.name && token.name) existing.name = token.name;
   }
@@ -369,6 +461,9 @@ export function aggregateEthereumWethTokens(
       name: row.name,
       [key]: row.sum,
       pair_count: row.pair_count,
+      ...(row.bestChange !== undefined
+        ? { best_pair_price_change_h24: row.bestChange }
+        : {}),
     }));
 }
 

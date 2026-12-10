@@ -196,6 +196,7 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.defillama_options).toBeNull();
     expect(overview.defillama_aggregators).toBeNull();
     expect(overview.defillama_yields).toBeNull();
+    expect(overview.defillama_bridges).toBeNull();
     expect(overview.stablecoins).toBeNull();
     const history = await getEthereumTokenHistory(
       { httpTimeoutMs: 1000 },
@@ -375,6 +376,60 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.note).toMatch(/gainers are not filled/);
     expect(overview.error).toBeNull();
     expect(overview.defillama_yields).toBeNull();
+    expect(overview.defillama_bridges).toBeNull();
+    expect(overview.method).toMatch(/overview\/bridges\/Ethereum/);
+  });
+
+  it("keeps at most eight Ethereum bridge protocols and drops a row without a figure", async () => {
+    const fetchImpl = marketFetch((url) => {
+      if (url.includes("/overview/bridges/")) {
+        const protocols = [
+          { name: "Big", total24h: 80, change_1d: 1 },
+          { name: "Missing" },
+          { displayName: "PulseOnly", total24h: "nope" },
+        ];
+        for (let i = 0; i < 9; i += 1) {
+          protocols.push({ name: `Mid${i}`, total24h: 30 - i, change_1d: 0 });
+        }
+        return new Response(
+          JSON.stringify({
+            total24h: 12,
+            total48hto24h: 9,
+            total7d: 40,
+            change_1d: 2,
+            protocols,
+            totalDataChart: [[1, 2]],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/v2/chains")) {
+        return new Response(JSON.stringify([{ name: "Ethereum", tvl: 50 }]), {
+          status: 200,
+        });
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const overview = await getEthereumMarketOverview(
+      { httpTimeoutMs: 1000 },
+      { fetchImpl },
+    );
+    expect(overview.tvl_usd).toBe(50);
+    expect(overview.volume_24h).toBeNull();
+    expect(overview.defillama_bridges?.volume_24h).toBe(12);
+    expect(overview.defillama_bridges?.protocols).toHaveLength(8);
+    expect(overview.defillama_bridges?.protocols[0]?.name).toBe("Big");
+    expect(overview.defillama_bridges?.protocols.map((row) => row.name)).not.toContain(
+      "Missing",
+    );
+    expect(overview.defillama_bridges?.protocols.map((row) => row.name)).toContain("Mid6");
+    expect(overview.defillama_bridges?.protocols.map((row) => row.name)).not.toContain(
+      "Mid7",
+    );
+    expect(JSON.stringify(overview.defillama_bridges)).not.toMatch(/totalDataChart|PulseOnly/);
+    expect(overview.defillama_bridges?.note).toMatch(/not OmniBridge relay/);
+    expect(overview.defillama_dex).toBeNull();
+    expect(overview.signing).toBe(false);
   });
 
   it("keeps at most eight Ethereum yield pools and drops rows without a figure", async () => {

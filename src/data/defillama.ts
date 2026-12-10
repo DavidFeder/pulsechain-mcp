@@ -164,6 +164,17 @@ export function buildDefiLlamaAggregatorsOverviewUrl(
   return `${base.replace(/\/$/, "")}/overview/aggregators/${encodeURIComponent(chain)}?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true`;
 }
 
+/**
+ * Ethereum bridge overview. Chart arrays are excluded at the request.
+ * This is not an OmniBridge relay and not the volume_24h field.
+ */
+export function buildDefiLlamaBridgesOverviewUrl(
+  chain: string = DEFILLAMA_ETHEREUM_CHAIN,
+  base: string = DEFILLAMA_API_BASE,
+): string {
+  return `${base.replace(/\/$/, "")}/overview/bridges/${encodeURIComponent(chain)}?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true`;
+}
+
 /** Ethereum fees overview. Not a gas quote and not a transaction. */
 export function buildDefiLlamaFeesOverviewUrl(
   chain: string = DEFILLAMA_ETHEREUM_CHAIN,
@@ -752,6 +763,16 @@ export interface EthereumDefiLlamaOptionsSection {
   note: string;
 }
 
+export interface EthereumDefiLlamaBridgesSection {
+  volume_24h: number | null;
+  volume_previous_24h: number | null;
+  volume_7d: number | null;
+  change_1d: number | null;
+  protocols: EthereumProtocolLeader[];
+  source: "defillama";
+  note: string;
+}
+
 export interface EthereumDefiLlamaAggregatorsSection {
   volume_24h: number | null;
   volume_previous_24h: number | null;
@@ -798,6 +819,7 @@ export interface EthereumMarketOverview {
   defillama_fees: EthereumDefiLlamaFeesSection | null;
   defillama_options: EthereumDefiLlamaOptionsSection | null;
   defillama_aggregators: EthereumDefiLlamaAggregatorsSection | null;
+  defillama_bridges: EthereumDefiLlamaBridgesSection | null;
   defillama_yields: EthereumYieldSection | null;
   stablecoins: EthereumStablecoinSection | null;
   method: string;
@@ -809,7 +831,7 @@ export interface EthereumMarketOverview {
 }
 
 const ETHEREUM_MARKET_NOTE =
-  "TVL is a DefiLlama estimate. PulseX volume, pair counts, PLS price, and gainers are not filled. Separate defillama_dex, defillama_fees, defillama_options, defillama_aggregators, defillama_yields, and stablecoins sections are DefiLlama figures, not PulseX, and are not the volume_24h field. Protocol and yield lists are capped and chart series are not copied.";
+  "TVL is a DefiLlama estimate. PulseX volume, pair counts, PLS price, and gainers are not filled. Separate defillama_dex, defillama_fees, defillama_options, defillama_aggregators, defillama_bridges, defillama_yields, and stablecoins sections are DefiLlama figures, not PulseX, and are not the volume_24h field. Protocol and yield lists are capped and chart series are not copied.";
 
 const PROTOCOL_LIST_NOTE =
   " protocols lists at most eight rows with a finite total24h. A missing total24h is omitted. Chart series are not copied.";
@@ -833,11 +855,15 @@ const DEFILLAMA_AGGREGATORS_NOTE =
   "DefiLlama Ethereum aggregator volume. Not PulseX and not the volume_24h field." +
   PROTOCOL_LIST_NOTE;
 
+const DEFILLAMA_BRIDGES_NOTE =
+  "DefiLlama Ethereum bridge volume. Not PulseX, not OmniBridge relay, and not the volume_24h field." +
+  PROTOCOL_LIST_NOTE;
+
 const DEFILLAMA_YIELDS_NOTE =
   "DefiLlama Ethereum yield pools. At most eight rows with a finite TVL and APY. A missing figure is omitted. This is not a deposit, not a quote, and not PulseX. The full yields list is not copied.";
 
 const ETHEREUM_MARKET_METHOD =
-  "DefiLlama /v2/chains Ethereum row, /v2/historicalChainTvl/Ethereum, overview/dexs/Ethereum, overview/fees/Ethereum, overview/options/Ethereum, overview/aggregators/Ethereum, yields.llama.fi/pools, stablecoins.llama.fi/stablecoinchains, and stablecoins. Protocol and yield rows are capped and chart series are not copied. PulseX volume, pair counts, PLS price, and gainers are not filled.";
+  "DefiLlama /v2/chains Ethereum row, /v2/historicalChainTvl/Ethereum, overview/dexs/Ethereum, overview/fees/Ethereum, overview/options/Ethereum, overview/aggregators/Ethereum, overview/bridges/Ethereum, yields.llama.fi/pools, stablecoins.llama.fi/stablecoinchains, and stablecoins. Protocol and yield rows are capped and chart series are not copied. PulseX volume, pair counts, PLS price, and gainers are not filled.";
 
 /** Finite API numbers only. Missing and non-finite values are null. A real 0 stays 0. */
 function finiteOverviewField(body: unknown, key: string): number | null {
@@ -1012,6 +1038,20 @@ function normalizeEthereumOptionsSection(
   };
 }
 
+function normalizeEthereumBridgesSection(
+  body: unknown,
+): EthereumDefiLlamaBridgesSection {
+  return {
+    volume_24h: finiteOverviewField(body, "total24h"),
+    volume_previous_24h: finiteOverviewField(body, "total48hto24h"),
+    volume_7d: finiteOverviewField(body, "total7d"),
+    change_1d: finiteOverviewField(body, "change_1d"),
+    protocols: selectEthereumProtocolLeaders(body),
+    source: "defillama",
+    note: DEFILLAMA_BRIDGES_NOTE,
+  };
+}
+
 function normalizeEthereumAggregatorsSection(
   body: unknown,
 ): EthereumDefiLlamaAggregatorsSection {
@@ -1051,7 +1091,7 @@ export async function getEthereumMarketOverview(
   config: Pick<AppConfig, "httpTimeoutMs">,
   options: DefiLlamaFetchOptions = {},
 ): Promise<EthereumMarketOverview> {
-  const [chains, history, dex, fees, optionRows, aggregators, yields, stables, stableAssets] =
+  const [chains, history, dex, fees, optionRows, aggregators, bridges, yields, stables, stableAssets] =
     await Promise.all([
       defillamaGetJson(buildDefiLlamaChainsUrl(), config, options),
       defillamaGetJson(buildDefiLlamaHistoricalChainTvlUrl(), config, options),
@@ -1059,6 +1099,7 @@ export async function getEthereumMarketOverview(
       defillamaGetJson(buildDefiLlamaFeesOverviewUrl(), config, options),
       defillamaGetJson(buildDefiLlamaOptionsOverviewUrl(), config, options),
       defillamaGetJson(buildDefiLlamaAggregatorsOverviewUrl(), config, options),
+      defillamaGetJson(buildDefiLlamaBridgesOverviewUrl(), config, options),
       defillamaGetJson(buildDefiLlamaYieldsUrl(), config, options),
       defillamaGetJson(buildDefiLlamaStablecoinChainsUrl(), config, options),
       defillamaGetJson(buildDefiLlamaStablecoinsUrl(), config, options),
@@ -1097,6 +1138,7 @@ export async function getEthereumMarketOverview(
     defillama_aggregators: aggregators.ok
       ? normalizeEthereumAggregatorsSection(aggregators.body)
       : null,
+    defillama_bridges: bridges.ok ? normalizeEthereumBridgesSection(bridges.body) : null,
     defillama_yields: yields.ok ? normalizeEthereumYields(yields.body) : null,
     stablecoins: stables.ok
       ? normalizeEthereumStablecoins(

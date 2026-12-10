@@ -159,7 +159,8 @@ export function registerFreeTierAnalyticsTools(
       "(not a rolling 24h window — see volume_window). Catalog origin labels " +
       "attach for known addresses. Public data only. " +
       "Optional chain=ethereum uses the deepest public DexScreener pair where this address is the base token. " +
-      "That path has no PLS price. Omit chain for the PulseX price.",
+      "That path adds fdv, price_native, and the quote token when they are published, and has no PLS price. " +
+      "A missing figure stays null. Omit chain for the PulseX price.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
@@ -258,7 +259,7 @@ export function registerFreeTierAnalyticsTools(
       "Soft-fails when PulseX token entity blips if catalog or explorer can still identify the address " +
       "(partial=true, source_notes). Prefer this or dexscreener_token_pairs over symbol search. " +
       "For USD price prefer get_token_price; for quotes use pulsex_quote (router) or pulseswap_quote (multi-DEX). " +
-      "Optional chain=ethereum reads ERC-20 metadata on Ethereum mainnet (no PulseX) and adds same-address notes versus the PulseChain copy. " +
+      "Optional chain=ethereum reads ERC-20 metadata on Ethereum mainnet (no PulseX), including totalSupply from RPC or the explorer when RPC does not answer, and adds same-address notes versus the PulseChain copy. A missing supply stays null. " +
       "Set crossChain=true for a no-RPC compare_address / token_identity_cross_chain lookup (state-fork copy, bridged e* counterpart, pHEX exception). Research-only, no signing.",
     category: "analytics",
     inputSchema: {
@@ -444,6 +445,8 @@ export function registerFreeTierAnalyticsTools(
       "Optional chain=ethereum ranks tokens on the other side of public DexScreener Ethereum WETH pools " +
       "(research-only, no signing, not a full-market or PulseX ranking). " +
       'quotes=major also includes USDC, USDT, and DAI pools. quotes=extended adds WBTC. Omit quotes for WETH only. ' +
+      "Published h1 and h6 volume, the h24 price change, and pair age are included when present. " +
+      "best_pair_price_change_h24 is the change on the pair with the largest selected metric, not a weighted average. " +
       "Omit chain for the PulseX subgraph ranking.",
     category: "analytics",
     inputSchema: {
@@ -562,6 +565,7 @@ export function registerFreeTierAnalyticsTools(
       "Optional chain=ethereum ranks public DexScreener pools that include Ethereum WETH " +
       "(research-only, no signing, not every Ethereum pair and not PulseX). " +
       'quotes=major also includes USDC, USDT, and DAI. quotes=extended adds WBTC. Omit quotes for WETH only. ' +
+      "Published h1 and h6 volume, the h24 price change, and pair age are included when present. A missing figure is omitted. " +
       "Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
@@ -670,7 +674,7 @@ export function registerFreeTierAnalyticsTools(
       "PulseX factory + day data. Optional chain=ethereum reads DefiLlama " +
       "Ethereum TVL, the last 8 historical TVL points, and separate DefiLlama " +
       "sections for Ethereum DEX volume, fees, options notional, aggregator " +
-      "volume, USD-pegged stablecoin circulation, and a capped Ethereum yields " +
+      "volume, bridge volume, USD-pegged stablecoin circulation, and a capped Ethereum yields " +
       "list. Each overview section lists at most eight protocol rows with a finite " +
       "24h figure, the stablecoin section lists USD assets with a finite Ethereum " +
       "circulating figure, and yields lists at most eight pools with a finite TVL " +
@@ -963,8 +967,8 @@ export function registerFreeTierAnalyticsTools(
     description:
       "Pool liquidity breakdown for a token: all major PulseX pairs, " +
       "reserves, and USD liquidity estimates. " +
-      "Optional chain=ethereum uses public DexScreener pairs and does not score a missing list as zero. " +
-      "Omit chain for the PulseX breakdown.",
+      "Optional chain=ethereum uses public DexScreener pairs, ordered by published USD liquidity, and does not score a missing list as zero. " +
+      "price_usd is set only when this token is the base token. Omit chain for the PulseX breakdown.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,

@@ -793,10 +793,12 @@ type EthereumDexPair = {
   pairAddress?: string;
   baseToken?: { address: string; name?: string; symbol?: string };
   quoteToken?: { address: string; name?: string; symbol?: string };
+  priceNative?: string;
   priceUsd?: string | null;
   priceChange?: Record<string, number> | null;
   volume?: Record<string, number>;
   liquidity?: { usd?: number | null } | null;
+  fdv?: number | null;
   marketCap?: number | null;
   pairCreatedAt?: number | null;
   txns?: Record<string, { buys?: number; sells?: number }>;
@@ -891,6 +893,17 @@ export async function ethTokenPrice(config: AppConfig, address: Address) {
     price_change_window: best ? "trailing_24h" : null,
     liquidity_usd: best ? (best.liquidity?.usd ?? null) : null,
     market_cap: best?.marketCap ?? null,
+    fdv: typeof best?.fdv === "number" && Number.isFinite(best.fdv) ? best.fdv : null,
+    price_native:
+      typeof best?.priceNative === "string" && best.priceNative.trim() !== ""
+        ? best.priceNative
+        : null,
+    quote_token: best?.quoteToken?.address
+      ? {
+          address: best.quoteToken.address,
+          symbol: best.quoteToken.symbol ?? null,
+        }
+      : null,
     txns_h24: txnsH24(best),
     pair_address: best?.pairAddress ?? null,
     dex: best?.dexId ?? null,
@@ -903,7 +916,7 @@ export async function ethTokenPrice(config: AppConfig, address: Address) {
     note:
       priceUsd === null
         ? "No public DexScreener Ethereum pair lists this address as the base token, so no USD price was invented. Omit chain for the PulseChain subgraph price."
-        : "USD price is the deepest public DexScreener Ethereum pair. It is not PulseX derivedUSD and there is no PLS price. Omit chain for the PulseChain call.",
+        : "USD price is the deepest public DexScreener Ethereum pair. fdv, price_native, and quote_token are that pair's published figures. A missing figure stays null. It is not PulseX derivedUSD and there is no PLS price. Omit chain for the PulseChain call.",
   };
 }
 
@@ -913,18 +926,47 @@ export async function ethTokenLiquidity(
   limit: number,
 ) {
   const { pairs, error } = await ethereumDexPairs(config, address);
-  const rows = pairs.slice(0, limit).map((pair) => ({
-    pair_address: pair.pairAddress ?? null,
-    dex: pair.dexId ?? null,
-    url: pair.url ?? null,
-    token0_address: pair.baseToken?.address ?? null,
-    token0_symbol: pair.baseToken?.symbol ?? null,
-    token1_address: pair.quoteToken?.address ?? null,
-    token1_symbol: pair.quoteToken?.symbol ?? null,
-    liquidity_usd: pair.liquidity?.usd ?? null,
-    volume_usd_h24: pair.volume?.h24 ?? null,
-    txns_h24: txnsH24(pair),
-  }));
+  const ranked = [...pairs].sort((left, right) => {
+    const leftUsd = finiteNonNegative(left.liquidity?.usd) ?? -1;
+    const rightUsd = finiteNonNegative(right.liquidity?.usd) ?? -1;
+    if (rightUsd !== leftUsd) return rightUsd - leftUsd;
+    return (left.pairAddress ?? "").localeCompare(right.pairAddress ?? "");
+  });
+  const rows = ranked.slice(0, limit).map((pair) => {
+    const created = pair.pairCreatedAt;
+    const createdMs =
+      typeof created === "number" && Number.isFinite(created) && created > 0
+        ? created > 1e12
+          ? created
+          : created * 1000
+        : null;
+    const ageDays =
+      createdMs === null ? null : Math.max(0, (Date.now() - createdMs) / 86_400_000);
+    const change = pair.priceChange?.h24;
+    const basePrice = Number(pair.priceUsd);
+    const priceUsd =
+      sameAddress(pair.baseToken?.address, address) &&
+      Number.isFinite(basePrice) &&
+      basePrice > 0
+        ? basePrice
+        : null;
+    return {
+      pair_address: pair.pairAddress ?? null,
+      dex: pair.dexId ?? null,
+      url: pair.url ?? null,
+      token0_address: pair.baseToken?.address ?? null,
+      token0_symbol: pair.baseToken?.symbol ?? null,
+      token1_address: pair.quoteToken?.address ?? null,
+      token1_symbol: pair.quoteToken?.symbol ?? null,
+      liquidity_usd: pair.liquidity?.usd ?? null,
+      volume_usd_h24: pair.volume?.h24 ?? null,
+      price_usd: priceUsd,
+      price_change_h24: typeof change === "number" && Number.isFinite(change) ? change : null,
+      pair_created_at: createdMs,
+      age_days: ageDays,
+      txns_h24: txnsH24(pair),
+    };
+  });
   const known = rows.filter(
     (row): row is typeof row & { liquidity_usd: number } =>
       typeof row.liquidity_usd === "number",
@@ -943,7 +985,7 @@ export async function ethTokenLiquidity(
     note:
       rows.length === 0
         ? "No public DexScreener Ethereum pairs were found. Liquidity was not scored as zero. Omit chain for PulseX reserves."
-        : "USD liquidity is the public DexScreener pair quote, not PulseX reserveUSD. Omit chain for the PulseChain call.",
+        : "USD liquidity is the public DexScreener pair quote, not PulseX reserveUSD. Pairs are ordered by published USD liquidity. price_usd is set only when this token is the base token. A missing figure stays null. Omit chain for the PulseChain call.",
   };
 }
 
