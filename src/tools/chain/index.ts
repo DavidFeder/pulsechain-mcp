@@ -637,9 +637,10 @@ export function registerChainTools(
       "(feeManagerContract(), with a feeManager() fallback when that view is absent or zero), feeManagerMode " +
       "(a public getFeeManagerMode view, not a computed fee quote and not a transaction), fee-manager reward address, " +
       "gasLimitManager, forwardingRulesManager, and tokenFactory. " +
+      "messageSender and messageSourceChainId are the AMB in-flight execution context, not a historical sender. " +
       "Optional messageId is a public view of whether " +
       "that id is stored, failed, or not stored, its messageHash, the storedByteLength of the stored payload, " +
-      "how many signatures are collected, messageCallStatus, numAffirmationsSigned, affirmationsSigned, messagesSigned, and messageFixed. It is not relayed or retried. " +
+      "how many signatures are collected, messageCallStatus, numAffirmationsSigned, affirmationsSigned, messagesSigned, messageFixed, and transactionHash. It is not relayed or retried. " +
       "Does not relay, sign, or send a bridge transaction. Research only. PulseChain mediators use the PulseChain RPC. " +
       "Ethereum mediator live fields need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
     category: "chain",
@@ -670,13 +671,14 @@ export function registerChainTools(
       "(the mediator's own view, separate from maxPerTx and from dailyRemaining), the bridged token totalSupply, " +
       "and mediatorBalance of the Ethereum original on the PulseChain token mediator. " +
       "When a counterpart is resolved and the home mediator answered, it includes registration: " +
-      "isRegisteredAsNativeToken, isBridgedTokenDeployAcknowledged, and the home mediator bridgedTokenAddress. " +
-      "That address does not replace the resolved PulseChain address. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception. " +
+      "isRegisteredAsNativeToken, isBridgedTokenDeployAcknowledged, the home mediator bridgedTokenAddress, and nativeTokenAddress. " +
+      "nativeTokenAddress is the reverse view of the PulseChain token. Neither address replaces the resolved pair. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception. " +
+      "limits include tokenRequestGasLimit, which is requestGasLimit(token) and is not a transaction. " +
       "When the home mediator fee manager is set and a counterpart is resolved, it also returns the public getFee view " +
       "for the Ethereum original (homeToForeign and foreignToHome). The fee manager is feeManagerContract(), or feeManager() when that view is absent. " +
       "That view is not collected, not a relay, and not a transaction. " +
       "When ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL is set, it also reads balanceOf the Ethereum token mediator " +
-      "and ethereumMediatorLimits on the Ethereum token mediator. " +
+      "and ethereumMediatorLimits on the Ethereum token mediator, including that mediator's tokenRequestGasLimit. " +
       "The Ethereum mediator bridgedTokenAddress is not the PulseChain e* token and is not used as the counterpart. " +
       "Does not relay or sign. Research only. Works with PulseChain RPC alone.",
     category: "chain",

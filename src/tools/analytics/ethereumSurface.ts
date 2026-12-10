@@ -682,7 +682,25 @@ type EthereumDexPair = {
   volume?: Record<string, number>;
   liquidity?: { usd?: number | null } | null;
   marketCap?: number | null;
+  txns?: Record<string, { buys?: number; sells?: number }>;
 };
+
+function finiteCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Public DexScreener h24 buy/sell counts. A missing side stays null and is not scored as zero. */
+function txnsH24(pair: EthereumDexPair | undefined): {
+  buys: number | null;
+  sells: number | null;
+} | null {
+  const window = pair?.txns?.h24;
+  if (!window) return null;
+  const buys = finiteCount(window.buys);
+  const sells = finiteCount(window.sells);
+  if (buys === null && sells === null) return null;
+  return { buys, sells };
+}
 
 async function ethereumDexPairs(config: AppConfig, address: Address) {
   const dex = await getDexScreenerTokens(config, [address], { chainId: "ethereum" });
@@ -722,6 +740,7 @@ export async function ethTokenPrice(config: AppConfig, address: Address) {
     price_change_window: best ? "trailing_24h" : null,
     liquidity_usd: best ? (best.liquidity?.usd ?? null) : null,
     market_cap: best?.marketCap ?? null,
+    txns_h24: txnsH24(best),
     pair_address: best?.pairAddress ?? null,
     dex: best?.dexId ?? null,
     pair_count: pairs.length,
@@ -753,6 +772,7 @@ export async function ethTokenLiquidity(
     token1_symbol: pair.quoteToken?.symbol ?? null,
     liquidity_usd: pair.liquidity?.usd ?? null,
     volume_usd_h24: pair.volume?.h24 ?? null,
+    txns_h24: txnsH24(pair),
   }));
   const known = rows.filter(
     (row): row is typeof row & { liquidity_usd: number } =>

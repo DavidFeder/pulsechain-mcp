@@ -193,6 +193,8 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.error).toMatch(/503/);
     expect(overview.defillama_dex).toBeNull();
     expect(overview.defillama_fees).toBeNull();
+    expect(overview.defillama_options).toBeNull();
+    expect(overview.defillama_aggregators).toBeNull();
     expect(overview.stablecoins).toBeNull();
     const history = await getEthereumTokenHistory(
       { httpTimeoutMs: 1000 },
@@ -260,6 +262,30 @@ describe("DefiLlama Ethereum research reads", () => {
           { status: 200 },
         );
       }
+      if (url.includes("/overview/options/")) {
+        return new Response(
+          JSON.stringify({
+            total24h: 11,
+            total48hto24h: 8,
+            total7d: 70,
+            change_1d: -1,
+            protocols: [{ name: "Premia" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/overview/aggregators/")) {
+        return new Response(
+          JSON.stringify({
+            total24h: 6,
+            total48hto24h: 0,
+            total7d: "nope",
+            change_1d: 2,
+            protocols: [{ name: "1inch" }],
+          }),
+          { status: 200 },
+        );
+      }
       if (url.includes("stablecoinchains")) {
         return new Response(
           JSON.stringify([
@@ -310,6 +336,25 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.defillama_fees?.note).toMatch(/not a gas quote/i);
     expect(overview.defillama_fees?.note).toMatch(/not a transaction/i);
     expect(JSON.stringify(overview.defillama_fees)).not.toMatch(/Aave|protocols/);
+    expect(overview.defillama_options).toEqual({
+      notional_24h: 11,
+      notional_previous_24h: 8,
+      notional_7d: 70,
+      change_1d: -1,
+      source: "defillama",
+      note: expect.stringMatching(/not the volume_24h field/),
+    });
+    expect(overview.defillama_options?.note).toMatch(/Not PulseX/);
+    expect(JSON.stringify(overview.defillama_options)).not.toMatch(/Premia|protocols/);
+    expect(overview.defillama_aggregators).toMatchObject({
+      volume_24h: 6,
+      volume_previous_24h: 0,
+      volume_7d: null,
+      change_1d: 2,
+      source: "defillama",
+    });
+    expect(overview.defillama_aggregators?.note).toMatch(/not the volume_24h field/);
+    expect(JSON.stringify(overview.defillama_aggregators)).not.toMatch(/1inch|protocols/);
     expect(overview.stablecoins).toMatchObject({
       circulating_usd: 42,
       source: "defillama",
@@ -354,6 +399,8 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.top_losers).toEqual([]);
     expect(overview.defillama_dex).toBeNull();
     expect(overview.defillama_fees).toBeNull();
+    expect(overview.defillama_options).toBeNull();
+    expect(overview.defillama_aggregators).toBeNull();
     expect(overview.stablecoins).toBeNull();
     expect(overview.error).toBeNull();
   });
@@ -393,6 +440,8 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.volume_24h).toBeNull();
     expect(overview.defillama_dex?.volume_24h).toBe(4);
     expect(overview.defillama_fees).toBeNull();
+    expect(overview.defillama_options).toBeNull();
+    expect(overview.defillama_aggregators).toBeNull();
     expect(overview.stablecoins?.circulating_usd).toBe(9);
   });
 });

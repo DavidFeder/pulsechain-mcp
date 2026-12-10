@@ -46,6 +46,11 @@ const VIEW_ABI = parseAbi([
   "function affirmationsSigned(bytes32) view returns (bool)",
   "function messagesSigned(bytes32) view returns (bool)",
   "function messageFixed(bytes32) view returns (bool)",
+  "function transactionHash(bytes32) view returns (bytes32)",
+  "function messageSender() view returns (address)",
+  "function messageSourceChainId() view returns (uint256)",
+  "function nativeTokenAddress(address) view returns (address)",
+  "function requestGasLimit(address) view returns (uint256)",
   "function isRegisteredAsNativeToken(address) view returns (bool)",
   "function isBridgedTokenDeployAcknowledged(address) view returns (bool)",
   "function bridgedTokenAddress(address) view returns (address)",
@@ -125,6 +130,11 @@ const SEL = {
   affirmationsSigned: selector("affirmationsSigned", [ZERO_BYTES32]),
   messagesSigned: selector("messagesSigned", [ZERO_BYTES32]),
   messageFixed: selector("messageFixed", [ZERO_BYTES32]),
+  transactionHash: selector("transactionHash", [ZERO_BYTES32]),
+  messageSender: selector("messageSender"),
+  messageSourceChainId: selector("messageSourceChainId"),
+  nativeTokenAddress: selector("nativeTokenAddress", [ZERO]),
+  tokenRequestGas: selector("requestGasLimit", [ZERO]),
   nativeToken: selector("isRegisteredAsNativeToken", [ZERO]),
   deployAck: selector("isBridgedTokenDeployAcknowledged", [ZERO]),
   bridgedToken: selector("bridgedTokenAddress", [ZERO]),
@@ -153,6 +163,7 @@ type MockOpts = {
   validatorList?: boolean;
   ambDecimalShift?: boolean;
   managers?: boolean;
+  executionContext?: boolean;
 };
 
 const STORED_MESSAGE =
@@ -304,6 +315,25 @@ function callResult(to: string, data: string, opts: MockOpts): string {
     if (!opts.messageViews) throw new Error(`unexpected selector ${sel}`);
     return word("1");
   }
+  if (sel === SEL.transactionHash) {
+    if (!opts.messageViews) throw new Error(`unexpected selector ${sel}`);
+    return word("c0ffee");
+  }
+  if (sel === SEL.messageSender) {
+    if (!opts.executionContext) throw new Error(`unexpected selector ${sel}`);
+    return word(OWNER);
+  }
+  if (sel === SEL.messageSourceChainId) {
+    if (!opts.executionContext) throw new Error(`unexpected selector ${sel}`);
+    return word("1");
+  }
+  if (sel === SEL.nativeTokenAddress) {
+    if (!opts.registration) throw new Error(`unexpected selector ${sel}`);
+    if (arg === BRIDGED_WETH_ADDRESS.toLowerCase()) return word(FORK_WETH_ADDRESS);
+    if (arg === EHEX_ADDRESS.toLowerCase()) return word(HEX_ADDRESS);
+    return word(ZERO);
+  }
+  if (sel === SEL.tokenRequestGas) return word("111");
   if (sel === SEL.nativeToken || sel === SEL.deployAck) {
     if (!opts.registration) throw new Error(`unexpected selector ${sel}`);
     return word("1");
@@ -358,6 +388,7 @@ function installFetch(opts: {
   validatorList?: boolean;
   ambDecimalShift?: boolean;
   managers?: boolean;
+  executionContext?: boolean;
 }) {
   const seen: string[] = [];
   const handler =
@@ -393,6 +424,7 @@ function installFetch(opts: {
                 validatorList: opts.validatorList,
                 ambDecimalShift: opts.ambDecimalShift,
                 managers: opts.managers,
+                executionContext: opts.executionContext,
               }),
             );
           } catch (err) {
@@ -502,6 +534,8 @@ describe("omnibridge research tools", () => {
     expect(token?.amb?.bridgeMode).toBe("0xb1516c26");
     expect(token?.amb?.bridgeInterfacesVersion).toBe("3.3.0");
     expect(token?.amb?.decimalShift).toBeNull();
+    expect(token?.amb?.messageSender).toBeNull();
+    expect(token?.amb?.messageSourceChainId).toBeNull();
     expect(token?.amb?.validators?.owner).toBe(OWNER);
     expect(token?.amb?.validators?.interfacesVersion).toBeNull();
     expect(token?.amb?.note).toMatch(/Not a relay/);
@@ -579,6 +613,7 @@ describe("omnibridge research tools", () => {
     expect(weth.limits?.maxPerTx).toBe("500");
     expect(weth.limits?.maxAvailablePerTx).toBe("100");
     expect(weth.limits?.executionMaxPerTx).toBe("2");
+    expect(weth.limits?.tokenRequestGasLimit).toBe("273");
     expect(weth.limits?.note).toMatch(
       /maxAvailablePerTx is the mediator's own view, separate from maxPerTx and from dailyRemaining/,
     );
@@ -804,6 +839,8 @@ describe("omnibridge research tools", () => {
     expect(weth.ethereum?.address).toBe(FORK_WETH_ADDRESS);
     expect(weth.registration?.bridgedTokenAddress).toBe(BRIDGED_WETH_ADDRESS);
     expect(weth.registration?.agreesWithResolved).toBe(true);
+    expect(weth.registration?.nativeTokenAddress).toBe(FORK_WETH_ADDRESS);
+    expect(weth.registration?.nativeAgreesWithEthereum).toBe(true);
     expect(weth.registration?.isRegisteredAsNativeToken).toBe(true);
     expect(weth.registration?.isBridgedTokenDeployAcknowledged).toBe(true);
     expect(weth.registration?.note).toMatch(/does not replace/);
@@ -819,6 +856,8 @@ describe("omnibridge research tools", () => {
     expect(hex.identity.pulsechainStateFork.address).toBe(HEX_ADDRESS);
     expect(hex.registration?.bridgedTokenAddress).toBe(EHEX_ADDRESS);
     expect(hex.registration?.agreesWithResolved).toBe(true);
+    expect(hex.registration?.nativeTokenAddress).toBe(HEX_ADDRESS);
+    expect(hex.registration?.nativeAgreesWithEthereum).toBe(true);
     expect(hex.note).toMatch(/pHEX/);
 
     installFetch({ mode: "catalog", ethereum: "ok", registration: true });
@@ -839,6 +878,7 @@ describe("omnibridge research tools", () => {
     expect(withEth.ethereumMediatorLimits?.isRegisteredAsNativeToken).toBe(true);
     expect(withEth.ethereumMediatorLimits?.dailyLimit).toBe("1000");
     expect(withEth.ethereumMediatorLimits?.requestGasLimit).toBe("200000");
+    expect(withEth.ethereumMediatorLimits?.tokenRequestGasLimit).toBe("273");
     expect(withEth.ethereumMediatorLimits?.maxAvailablePerTx).toBe("100");
     const json = JSON.stringify(withEth);
     expect(json).not.toMatch(/apikey/i);
@@ -870,6 +910,7 @@ describe("omnibridge research tools", () => {
       expect(row.affirmationsSigned).toBeNull();
       expect(row.messagesSigned).toBeNull();
       expect(row.messageFixed).toBeNull();
+      expect(row.transactionHash).toBeNull();
     }
     expect(pulseMissing.every((row) => row.messageHash === MESSAGE_HASH)).toBe(true);
     expect(pulseMissing.every((row) => row.storedByteLength === 1)).toBe(true);
@@ -883,6 +924,7 @@ describe("omnibridge research tools", () => {
     expect(pulse.every((row) => row.affirmationsSigned === true)).toBe(true);
     expect(pulse.every((row) => row.messagesSigned === false)).toBe(true);
     expect(pulse.every((row) => row.messageFixed === true)).toBe(true);
+    expect(pulse.every((row) => row.transactionHash === word("c0ffee"))).toBe(true);
     expect(pulse.every((row) => row.status === "stored")).toBe(true);
     expect(pulse.every((row) => row.messageHash === MESSAGE_HASH)).toBe(true);
     expect(pulse.every((row) => row.storedByteLength === 1)).toBe(true);
@@ -892,11 +934,23 @@ describe("omnibridge research tools", () => {
       expect(row.affirmationsSigned).toBeNull();
       expect(row.messagesSigned).toBeNull();
       expect(row.messageFixed).toBeNull();
+      expect(row.transactionHash).toBeNull();
     }
     const json = JSON.stringify(present);
     expect(json).not.toMatch(/apikey/i);
     expect(json).not.toMatch(/private key/i);
     expect(json).not.toMatch(/0x[a-fA-F0-9]{130}(?![a-fA-F0-9])/);
+  });
+
+  it("reads the in-flight AMB execution context without treating it as history", async () => {
+    installFetch({ ethereum: "forbidden", executionContext: true });
+    const info = await omnibridgeInfo(loadConfig({}));
+    const token = info.mediators.find((row) => row.role === "pulsechain_token");
+    expect(token?.amb?.messageSender).toBe(OWNER);
+    expect(token?.amb?.messageSourceChainId).toBe("1");
+    expect(token?.amb?.note).toMatch(/in-flight/);
+    expect(token?.amb?.note).toMatch(/Not a relay/);
+    expect(token?.amb?.activeMessageId).toBeNull();
   });
 
   it("prefers validatorList, caps it at 32, and reads the other public mediator views", async () => {
@@ -957,10 +1011,14 @@ describe("omnibridge research tools", () => {
     expect(infoTool?.description).toMatch(/bridgeMode/);
     expect(infoTool?.description).toMatch(/numAffirmationsSigned/);
     expect(infoTool?.description).toMatch(/messageFixed/);
+    expect(infoTool?.description).toMatch(/transactionHash/);
+    expect(infoTool?.description).toMatch(/messageSender/);
     const lookupTool = meta.find((row) => row.name === "bridged_token_lookup");
     expect(lookupTool?.description).toMatch(/maxAvailablePerTx/);
     expect(lookupTool?.description).toMatch(/getFee/);
     expect(lookupTool?.description).toMatch(/registration/);
+    expect(lookupTool?.description).toMatch(/nativeTokenAddress/);
+    expect(lookupTool?.description).toMatch(/tokenRequestGasLimit/);
     expect(lookupTool?.description).toMatch(/not the PulseChain e\*/);
     expect(Object.keys(schemas.get("omnibridge_info")?.shape ?? {})).toEqual([
       "messageId",

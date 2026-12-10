@@ -87,7 +87,7 @@ describe("human README front door (docs product)", () => {
       packages: Array<{ version: string; identifier: string }>;
     };
     expect(pkg.version).toBe(SERVER_VERSION);
-    expect(pkg.version).toBe("1.2.8");
+    expect(pkg.version).toBe("1.2.9");
     expect(server.version).toBe(pkg.version);
     expect(server.name).toBe("io.github.DavidFeder/pulsechain-mcp");
     expect(server.name).toBe(pkg.mcpName);
@@ -361,7 +361,7 @@ describe("agent bootstrap + durable rules (docs product)", () => {
   it("CHANGELOG is public-facing history with 1.0.7 plus prior 1.0.x analytics and residual honesty", () => {
     const log = read("CHANGELOG.md");
     const lines = log.split(/\r?\n/).length;
-    expect(lines).toBeLessThan(382);
+    expect(lines).toBeLessThan(384);
     expect(log).toMatch(/## \[1\.0\.7\]/);
     expect(log).toMatch(/## \[1\.0\.6\]/);
     expect(log).toMatch(/## \[1\.0\.5\]/);

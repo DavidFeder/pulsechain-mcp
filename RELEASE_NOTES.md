@@ -1,3 +1,14 @@
+# Release notes — pulsechain-mcp 1.2.9
+
+## What shipped (1.2.9)
+
+- `chain=ethereum` on `get_smart_money_feed`, `get_recent_swaps`, and `get_wallet_swaps`. The feed is public DexScreener Ethereum WETH pools whose 24h volume is above `minUsd`. It does not list individual swaps and it is not a whale database. Recent activity is pair-level volume and transaction counts, and `swaps` stays empty. Wallet history is the public Ethereum explorer `txlist` limited to known Uniswap routers. Failed router calls stay in the list. Other venues are omitted and are not treated as zero activity. A missing DexScreener figure stays null. Omit `chain` and the PulseX subgraph calls are the same as 1.2.8.
+- `get_market_overview` with `chain=ethereum` adds `defillama_options` and `defillama_aggregators`. Protocol rows are not copied. PulseX `volume_24h`, pair counts, PLS price, and gainers stay empty. A failed section stays null and does not clear TVL. Omit `chain` and the PulseX overview is unchanged.
+- `get_token_price` and `get_token_liquidity` with `chain=ethereum` include `txns_h24` from the same public DexScreener pair. A missing buy or sell count stays null.
+- `omnibridge_info` adds AMB `messageSender` and `messageSourceChainId`. Those are the in-flight execution context, not a historical sender. An optional `messageId` also reports `transactionHash`. No signature bytes are returned.
+- `bridged_token_lookup` adds `nativeTokenAddress` on the home mediator. It does not replace the resolved Ethereum or PulseChain address. `tokenRequestGasLimit` is `requestGasLimit(token)` on the PulseChain mediator and, when Ethereum RPC is configured, on the Ethereum mediator. It is not a transaction. pHEX remains the preferred HEX exception. The same-address state-fork copy stays distinct from the bridged e* token.
+- No new tool names. No signing, relay, or transaction construction. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.8
 
 ## What shipped (1.2.8)
