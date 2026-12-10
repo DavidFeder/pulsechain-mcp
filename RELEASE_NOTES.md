@@ -1,3 +1,11 @@
+# Release notes — pulsechain-mcp 1.2.6
+
+## What shipped (1.2.6)
+
+- `chain=ethereum` on `get_token_history` and `get_market_overview`. History reads public DefiLlama daily price points for the Ethereum contract. A missing series stays empty. Open, high, low, and volume are not invented. Market overview reads DefiLlama Ethereum TVL and the last eight historical TVL points. PulseX volume, pair counts, and gainers stay empty. Omit `chain` and both calls are the same as 1.2.5.
+- `omnibridge_info` adds the bridge interface version and the AMB source and destination chain ids. `bridged_token_lookup` adds `mediatorBalance` of the Ethereum original on the PulseChain token mediator. `get_bridge_stats` with `chain=ethereum` also reads `mediatorBalance` on both token mediators. Those figures are not inflow or outflow. No relay, signing, or transaction construction. pHEX and the bridged e* versus same-address state-fork distinction are unchanged.
+- No new tool names. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.5
 
 ## What shipped (1.2.5)

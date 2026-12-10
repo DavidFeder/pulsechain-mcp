@@ -87,7 +87,7 @@ describe("human README front door (docs product)", () => {
       packages: Array<{ version: string; identifier: string }>;
     };
     expect(pkg.version).toBe(SERVER_VERSION);
-    expect(pkg.version).toBe("1.2.5");
+    expect(pkg.version).toBe("1.2.6");
     expect(server.version).toBe(pkg.version);
     expect(server.name).toBe("io.github.DavidFeder/pulsechain-mcp");
     expect(server.name).toBe(pkg.mcpName);

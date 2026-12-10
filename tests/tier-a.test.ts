@@ -7,13 +7,22 @@ import {
   DEFILLAMA_API_BASE,
   DEFILLAMA_CHAIN_NAME,
   DEFILLAMA_PROTOCOL_CHAIN,
+  DEFILLAMA_COINS_API_BASE,
+  DEFILLAMA_ETHEREUM_CHAIN,
   buildDefiLlamaChainsUrl,
+  buildDefiLlamaCoinChartUrl,
+  buildDefiLlamaHistoricalChainTvlUrl,
   buildDefiLlamaProtocolsUrl,
   extractPulseChainTvlFromChainTvls,
+  findNamedChainRow,
   findPulseChainRow,
+  getEthereumMarketOverview,
+  getEthereumTokenHistory,
   getPulseChainProtocols,
   getPulseChainTvl,
   isPulseChainLabel,
+  normalizeEthereumCoinChart,
+  normalizeHistoricalChainTvl,
   normalizePulseChainProtocols,
   normalizePulseChainTvl,
 } from "../src/data/defillama.js";
@@ -76,6 +85,104 @@ describe("DefiLlama URL builders (shipped)", () => {
     );
     expect(DEFILLAMA_CHAIN_NAME).toBe("PulseChain");
     expect(DEFILLAMA_PROTOCOL_CHAIN).toBe("Pulse");
+    expect(DEFILLAMA_ETHEREUM_CHAIN).toBe("Ethereum");
+    expect(buildDefiLlamaHistoricalChainTvlUrl()).toBe(
+      `${DEFILLAMA_API_BASE}/v2/historicalChainTvl/Ethereum`,
+    );
+    expect(
+      buildDefiLlamaCoinChartUrl(
+        "0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39",
+        7,
+        1_700_000_000,
+      ),
+    ).toBe(
+      `${DEFILLAMA_COINS_API_BASE}/chart/ethereum:0x2b591e99afe9f32eaa6214f7b7629768c40eeb39?start=1700000000&span=7&period=1d`,
+    );
+  });
+});
+
+describe("DefiLlama Ethereum research reads", () => {
+  it("selects the Ethereum row and does not treat EthereumClassic as Ethereum", () => {
+    const body = [
+      { name: "EthereumClassic", tvl: 1, tokenSymbol: "ETC" },
+      { name: "Ethereum", tvl: 42, tokenSymbol: "ETH", gecko_id: "ethereum" },
+    ];
+    expect(findNamedChainRow(body, "Ethereum")?.tokenSymbol).toBe("ETH");
+    expect(findNamedChainRow(body, "EthereumClassic")?.tokenSymbol).toBe("ETC");
+  });
+
+  it("keeps the tail of historical TVL and skips incomplete points", () => {
+    const rows = normalizeHistoricalChainTvl(
+      [
+        { date: 1_700_000_000, tvl: 10 },
+        { date: "nope", tvl: 11 },
+        { date: 1_700_086_400, tvl: 12 },
+        { tvl: 13 },
+      ],
+      1,
+    );
+    expect(rows).toEqual([
+      {
+        date: "2023-11-15",
+        timestamp: 1_700_086_400,
+        tvl_usd: 12,
+      },
+    ]);
+  });
+
+  it("does not invent OHLC when a coin chart is missing", () => {
+    expect(normalizeEthereumCoinChart({ coins: {} }, "0xabc", 30)).toBeNull();
+    const parsed = normalizeEthereumCoinChart(
+      {
+        coins: {
+          "ethereum:0xabc": {
+            symbol: "HEX",
+            decimals: 8,
+            confidence: 0.99,
+            prices: [
+              { timestamp: 1_700_000_000, price: 0.001 },
+              { timestamp: 1_700_086_400, price: "nope" },
+            ],
+          },
+        },
+      },
+      "0xAbC",
+      30,
+    );
+    expect(parsed?.found).toBe(true);
+    expect(parsed?.history).toEqual([
+      {
+        date: "2023-11-14",
+        timestamp: 1_700_000_000,
+        price_usd: 0.001,
+        volume: null,
+      },
+    ]);
+    expect(parsed?.history[0]).not.toHaveProperty("open");
+  });
+
+  it("returns null TVL fields when DefiLlama fails", async () => {
+    const fetchImpl = async () => new Response("nope", { status: 503 });
+    const overview = await getEthereumMarketOverview(
+      { httpTimeoutMs: 1000 },
+      { fetchImpl },
+    );
+    expect(overview.tvl_usd).toBeNull();
+    expect(overview.volume_24h).toBeNull();
+    expect(overview.daily).toEqual([]);
+    expect(overview.top_gainers).toEqual([]);
+    expect(overview.signing).toBe(false);
+    expect(overview.error).toMatch(/503/);
+    const history = await getEthereumTokenHistory(
+      { httpTimeoutMs: 1000 },
+      "0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39",
+      30,
+      { fetchImpl, now: 1_700_000_000 },
+    );
+    expect(history.found).toBe(false);
+    expect(history.history).toEqual([]);
+    expect(history.signing).toBe(false);
+    expect(history.error).toMatch(/503/);
   });
 });
 

@@ -74,6 +74,10 @@ const SEL = {
   reward: "0x8cf57cb9",
   totalSupply: "0x18160ddd",
   balanceOf: "0x70a08231",
+  interfaces: "0x9cb7595a",
+  sourceChain: "0x1544298e",
+  destChain: "0xb0750611",
+  mediatorBalance: "0x194153d3",
 } as const;
 
 const STORED_MESSAGE =
@@ -144,6 +148,12 @@ function callResult(to: string, data: string, mode: MapMode): string {
   if (sel === SEL.validators) return word(OWNER);
   if (sel === SEL.reward) return word(OWNER);
   if (sel === SEL.totalSupply || sel === SEL.balanceOf) return word("64");
+  if (sel === SEL.interfaces) {
+    return `0x${"3".padStart(64, "0")}${"3".padStart(64, "0")}${"0".padStart(64, "0")}`;
+  }
+  if (sel === SEL.sourceChain) return word("171");
+  if (sel === SEL.destChain) return word("1");
+  if (sel === SEL.mediatorBalance) return word("37");
   if (sel === SEL.foreign) {
     if (mode === "zero") return word(ZERO);
     if (arg === BRIDGED_WETH_ADDRESS.toLowerCase()) return word(FORK_WETH_ADDRESS);
@@ -275,6 +285,9 @@ describe("omnibridge research tools", () => {
     expect(token?.amb?.validators?.addresses).toEqual([OWNER, OWNER]);
     expect(token?.amb?.validators?.truncated).toBe(false);
     expect(token?.amb?.validators?.note).toMatch(/not a relay/i);
+    expect(token?.amb?.sourceChainId).toBe("369");
+    expect(token?.amb?.destinationChainId).toBe("1");
+    expect(token?.bridgeInterfacesVersion).toBe("3.3.0");
     expect(token?.requestGasLimit).toBe("200000");
     expect(token?.feeManager).toBe(OWNER);
     expect(token?.feeManagerReward).toBe(OWNER);
@@ -351,6 +364,9 @@ describe("omnibridge research tools", () => {
     expect(weth.limits?.maxPerTx).toBe("500");
     expect(weth.limits?.executionMaxPerTx).toBe("2");
     expect(weth.bridgedSupply).toBe("100");
+    expect(weth.pulseMediatorBalance?.balance).toBe("55");
+    expect(weth.pulseMediatorBalance?.token).toBe(FORK_WETH_ADDRESS);
+    expect(weth.pulseMediatorBalance?.note).toMatch(/not inflow/i);
     expect(weth.ethereumMediatorBalance).toBeNull();
     expect(weth.limits?.isTokenRegistered).toBe(true);
     expect(weth.limits?.note).toMatch(/Not a fee quote/);
@@ -464,6 +480,8 @@ describe("omnibridge research tools", () => {
     expect(hex?.pulsechainStateFork).toBe(HEX_ADDRESS);
     expect(hex?.pulsechainBridged).toBe(EHEX_ADDRESS);
     expect(hex?.lockedOnEthereumMediator).toBe("100");
+    expect(hex?.accountedOnEthereumMediator).toBe("55");
+    expect(hex?.accountedOnPulseMediator).toBe("55");
     expect(hex?.bridgedTotalSupply).toBe("100");
     expect(hex?.note).toMatch(/pHEX/);
   });
