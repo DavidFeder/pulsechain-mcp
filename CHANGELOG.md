@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-09
+
+Publish-readiness housekeeping. No tool or wallet behavior change. npm metadata and `server.json` for the MCP registry, `npx -y pulsechain-mcp` install docs, explorer links follow `PULSECHAIN_EXPLORER_API`, and the `ws` high pulled in through viem is resolved.
+
 ## [1.0.15] - 2026-11-29
 
 Removed offline g4mm4 execution and beacon endpoints (`rpc-pulsechain.g4mm4.io`, `rpc-testnet-pulsechain.g4mm4.io`). Default mainnet failover starts with official `https://rpc.pulsechain.com`, then canonical PublicNode, the legacy PublicNode host, and PulseChainStats. Testnet defaults to `https://rpc.v4.testnet.pulsechain.com`.

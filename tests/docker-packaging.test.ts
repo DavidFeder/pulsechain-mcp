@@ -87,7 +87,8 @@ describe("Docker packaging (v0.1.20 shipped artifacts)", () => {
     const operator = read("docs/OPERATOR.md");
     expect(readme).toMatch(/docs\/BOOTSTRAP\.md/);
     expect(readme).toMatch(/on by default|Encrypted agent wallets/i);
-    expect(readme).toMatch(new RegExp(SERVER_VERSION.replace(/\./g, "\\.")));
+    expect(readme).toMatch(/img\.shields\.io\/npm\/v\/pulsechain-mcp/);
+    expect(readme).not.toMatch(new RegExp(`Version \`${SERVER_VERSION.replace(/\./g, "\\.")}\``));
     expect(boot).toMatch(/OPERATOR\.md/);
     expect(agent).toMatch(/AGENT_WALLET_ENABLED=false|research-only/i);
     expect(operator).toMatch(/## Docker \/ one-command setup/);
@@ -128,7 +129,7 @@ describe("Docker packaging (v0.1.20 shipped artifacts)", () => {
       bin: Record<string, string>;
     };
     expect(pkg.files).toEqual(
-      expect.arrayContaining(["dist", "README.md", "LICENSE", "docs", "examples", "scripts"]),
+      expect.arrayContaining(["dist", "README.md", "LICENSE", "docs", "examples", "scripts", "server.json"]),
     );
     expect(pkg.files).not.toEqual(
       expect.arrayContaining([
@@ -165,18 +166,22 @@ describe("Docker packaging (v0.1.20 shipped artifacts)", () => {
     expect(out).toMatch(/scripts\/start-wallet-mcp\.mjs/);
     expect(out).toMatch(/scripts\/install-for-host\.mjs/);
     expect(out).toMatch(/dist\/index\.js/);
+    expect(out).toMatch(/server\.json/);
+    expect(read("dist/index.js").startsWith("#!/usr/bin/env node\n")).toBe(true);
     expect(out).not.toMatch(/node_modules\//);
+    expect(out).not.toMatch(/(^|\/)tests\//);
     expect(out).not.toMatch(/(^|\/)coverage\//);
     expect(out).not.toMatch(/data\/wallets/);
     expect(out).not.toMatch(/(^|\/)\.env(\s|$)/);
     expect(out).not.toMatch(/(^|\/)\.env\.wallet(\s|$)/);
   }, 30_000);
 
-  it("version surfaces are 1.0.15", () => {
+  it("version surfaces are 1.1.0", () => {
     const pkg = JSON.parse(read("package.json")) as { version: string };
-    expect(pkg.version).toBe("1.0.15");
-    expect(SERVER_VERSION).toBe("1.0.15");
-    expect(read("docker-compose.yml")).toMatch(/pulsechain-mcp:1\.0\.15/);
+    expect(pkg.version).toBe("1.1.0");
+    expect(SERVER_VERSION).toBe("1.1.0");
+    expect(read("docker-compose.yml")).toMatch(/pulsechain-mcp:1\.1\.0/);
+    expect(read("server.json")).toMatch(/"version": "1\.1\.0"/);
   });
 });
 

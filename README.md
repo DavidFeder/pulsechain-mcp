@@ -1,12 +1,12 @@
 # pulsechain-mcp
 
+[![npm version](https://img.shields.io/npm/v/pulsechain-mcp)](https://www.npmjs.com/package/pulsechain-mcp)
+
 An MCP server that lets AI agents work with **PulseChain** and encrypted agent wallets.
 
 You can give your AI agent its own PLS and other tokens in a local wallet it controls.
 
 Sending PLS and swaps on PulseX/Piteas have been successful.
-
-**Version `1.0.15`** · MCP TypeScript SDK **2.4.0** (node **2.1.2**) · dual-era `2026-07-28` + `2025-11-25`
 
 ## Features
 
@@ -23,24 +23,92 @@ Sending PLS and swaps on PulseX/Piteas have been successful.
 - Unique wallet directory per process
 - Don't give your agent more coins than you are willing to lose, agents make mistakes just like humans
 
-## Setup (humans)
+## Install
 
-1. Install **Node.js 24.22.1** (Active LTS) or a newer build on a supported line — **22.23.4**, **24.22.1**, or **26.12.1** — or have your agent do it. These are the 21 October 2026 security releases. Node.js 20 is end of life and did not receive them.
-2. Clone this repo and open it in your AI app (Cursor, Claude, Grok, Codex, …) or have your agent do it.
-3. **Ask your AI agent to finish setup** — it should start **research-only** (no signing secrets), reload, and smoke-check. Ask again later if you want agent wallets for signing.
+Research-only until you set `AGENT_WALLET_ENABLED=true`. The published package is `npx -y pulsechain-mcp` (no clone). Node.js **24.22.1** (or **22.23.4** / **26.12.1**, or a newer build on those lines). Node.js 20 is end of life.
 
-You do not need to learn MCP, RPC, or wallet cryptography. The agent does it for you.
+### Claude Desktop
 
-Optional one-liner if the agent has not cloned yet:
+macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`  
+Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+
+```json
+{
+  "mcpServers": {
+    "pulsechain-mcp": {
+      "command": "npx",
+      "args": ["-y", "pulsechain-mcp"],
+      "env": {
+        "AGENT_WALLET_ENABLED": "false"
+      }
+    }
+  }
+}
+```
+
+Restart Claude Desktop after saving.
+
+### Cursor
+
+Project `.cursor/mcp.json`, or Cursor Settings → MCP:
+
+```json
+{
+  "mcpServers": {
+    "pulsechain-mcp": {
+      "command": "npx",
+      "args": ["-y", "pulsechain-mcp"],
+      "env": {
+        "AGENT_WALLET_ENABLED": "false"
+      }
+    }
+  }
+}
+```
+
+### Generic MCP client
+
+```json
+{
+  "command": "npx",
+  "args": ["-y", "pulsechain-mcp"],
+  "env": {
+    "AGENT_WALLET_ENABLED": "false"
+  }
+}
+```
+
+### Environment
+
+Defaults are enough for mainnet research. Add only the variables you need to the `env` object above.
+
+| Variable | What it does |
+| --- | --- |
+| `PULSECHAIN_RPC_URLS` | Comma-separated RPC list. Unset uses the public mainnet endpoints. |
+| `PULSECHAIN_RPC_URL` | Legacy single RPC. Prepended when set. |
+| `PULSECHAIN_NETWORK` | `mainnet` (default) or `testnet`. |
+| `PULSECHAIN_EXPLORER_API` | BlockScout-compatible explorer API. Mainnet default `https://api.scan.pulsechain.com/api`. When `PULSECHAIN_NETWORK=testnet` and this is unset, the server uses `https://api.scan.v4.testnet.pulsechain.com/api`. |
+| `AGENT_WALLET_ENABLED` | `false` (default, research-only) or `true` to sign. |
+| `AGENT_WALLET_MASTER_KEY` | Required only when wallets are on. Do not put it in host config. From a source checkout, use `scripts/start-wallet-mcp.mjs` and a gitignored `.env.wallet`. |
+| `AGENT_WALLET_DIR` | Wallet files. Default `./data/wallets`. One process, one directory. |
+
+Do not set `HTTP_TRANSPORT_PORT` for stdio hosts. `npx` installs the published tarball (it already contains `dist/` and does not run the git `prepare` build).
+
+### From source
 
 ```bash
-git clone https://github.com/DavidFeder/pulsechain-mcp.git && cd pulsechain-mcp && npm install && npm run build
+git clone https://github.com/DavidFeder/pulsechain-mcp.git
+cd pulsechain-mcp
+npm install
+npm run build
 ```
+
+Point the host at `node` and the absolute path to `dist/index.js`, with `AGENT_WALLET_ENABLED=false`. Ask your AI agent to finish setup — [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md).
 
 ## If you are an AI agent
 
 **Start here → [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md)**  
-(ordered checklist: clone → **mode fork research-first** → secrets write-only if wallets → install-for-host → pre-reload doctor → user reload → post-reload smoke)
+(ordered checklist: install → **mode fork research-first** → secrets write-only if wallets → install-for-host → pre-reload doctor → user reload → post-reload smoke)
 
 Default install intent is **research-only**. Promote to wallets-on only when the user asks to sign. Never print or paste master keys.
 

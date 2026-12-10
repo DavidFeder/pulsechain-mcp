@@ -1,6 +1,6 @@
 # Agent bootstrap — pulsechain-mcp
 
-**Start here.** Follow this list top to bottom. Do not invent a second install path.
+**Start here.** Follow this list top to bottom. Published installs use `npx -y pulsechain-mcp`. Source checkouts clone and build. Do not invent a third path.
 
 ---
 
@@ -19,9 +19,51 @@
 
 ---
 
-## 1. Clone and build
+## 1. Install
 
 Node.js **24.22.1** (Active LTS) or newer on a supported line. **22.23.4** and **26.12.1** are the other 21 October 2026 security releases and are fine. Node.js 20 is end of life — do not install it. Check with `node -v` before `npm install`. Details: [SECURITY.md](SECURITY.md#nodejs-runtime-21-october-2026).
+
+### npx (published package)
+
+Research-only. No clone and no master key. Do not set `HTTP_TRANSPORT_PORT`.
+
+Optional env (defaults are fine for mainnet): `PULSECHAIN_RPC_URLS`, `PULSECHAIN_RPC_URL`, `PULSECHAIN_NETWORK`, `PULSECHAIN_EXPLORER_API` (BlockScout API; mainnet default `https://api.scan.pulsechain.com/api`; when `PULSECHAIN_NETWORK=testnet` and this is unset, the server uses the v4 testnet explorer). Do not put `AGENT_WALLET_MASTER_KEY` in this config. Wallets-on still uses the source launcher in section 3.
+
+`npx` runs the published package. That tarball already contains `dist/`. The git `prepare` script (which builds on `npm install` from a clone) does not run for an npm install.
+
+**Claude Desktop** — macOS `~/Library/Application Support/Claude/claude_desktop_config.json`, Windows `%APPDATA%\Claude\claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "pulsechain-mcp": {
+      "command": "npx",
+      "args": ["-y", "pulsechain-mcp"],
+      "env": {
+        "AGENT_WALLET_ENABLED": "false"
+      }
+    }
+  }
+}
+```
+
+**Cursor** — project `.cursor/mcp.json` or Cursor MCP settings. Same `mcpServers` block as Claude Desktop.
+
+**Generic MCP client:**
+
+```json
+{
+  "command": "npx",
+  "args": ["-y", "pulsechain-mcp"],
+  "env": {
+    "AGENT_WALLET_ENABLED": "false"
+  }
+}
+```
+
+Skip section 4 when the host already launches `npx -y pulsechain-mcp`. The installer below is for a source checkout.
+
+### Clone and build
 
 **Recommended clone locations** (operator choice):
 

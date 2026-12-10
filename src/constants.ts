@@ -83,6 +83,29 @@ export const DEFAULT_TESTNET_EXPLORER_UI =
   "https://scan.v4.testnet.pulsechain.com";
 
 /**
+ * BlockScout UI origin for links, from the configured explorer API base.
+ * `https://api.scan.pulsechain.com/api` → `https://scan.pulsechain.com`.
+ * A custom `PULSECHAIN_EXPLORER_API` drops a leading `api.` host label the same way.
+ */
+export function explorerUiBaseFromApi(explorerApi: string): string {
+  try {
+    const url = new URL(explorerApi);
+    const hostname = url.hostname.startsWith("api.")
+      ? url.hostname.slice("api.".length)
+      : url.hostname;
+    const port = url.port ? `:${url.port}` : "";
+    return `${url.protocol}//${hostname}${port}`;
+  } catch {
+    return DEFAULT_EXPLORER_UI;
+  }
+}
+
+/** Hostname of {@link explorerUiBaseFromApi}. */
+export function explorerUiHost(explorerApi: string): string {
+  return new URL(explorerUiBaseFromApi(explorerApi)).host;
+}
+
+/**
  * Official public PulseX subgraph endpoints (The Graph on PulseChain).
  * V1 = INC farm / buy-and-burn fee model; V2 = standard LP fee DEX.
  */
@@ -103,7 +126,7 @@ export const DEFAULT_TESTNET_PULSEX_SUBGRAPH_V2 =
 export const DEFAULT_LOG_LEVEL = "info" as const;
 
 export const SERVER_NAME = "pulsechain-mcp";
-export const SERVER_VERSION = "1.0.15";
+export const SERVER_VERSION = "1.1.0";
 
 /**
  * Cap on array elements plus object members in one `tools/call` arguments

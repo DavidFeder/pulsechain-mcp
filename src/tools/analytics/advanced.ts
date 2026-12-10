@@ -77,7 +77,7 @@ function defaultPortfolioTokens(): string[] {
 
 /**
  * Advanced / pro-tier analytics tools using only public PulseX subgraphs,
- * BlockScout api.scan.pulsechain.com, and viem RPC/multicall.
+ * the configured BlockScout explorer, and viem RPC/multicall.
  */
 export function registerAdvancedAnalyticsTools(
   server: McpServer,

@@ -7,7 +7,11 @@ import {
 } from "../src/config.js";
 import {
   DEFAULT_EXPLORER_API,
+  DEFAULT_EXPLORER_UI,
   DEFAULT_HTTP_TIMEOUT_MS,
+  DEFAULT_TESTNET_EXPLORER_UI,
+  explorerUiBaseFromApi,
+  explorerUiHost,
   DEFAULT_PULSEX_SUBGRAPH_V1,
   DEFAULT_PULSEX_SUBGRAPH_V2,
   DEFAULT_RPC_URL,
@@ -165,6 +169,18 @@ describe("loadConfig", () => {
     expect(cfg.pulseXSubgraphV1).toBe(DEFAULT_TESTNET_PULSEX_SUBGRAPH_V1);
     expect(cfg.pulseXSubgraphV2).toBe(DEFAULT_TESTNET_PULSEX_SUBGRAPH_V2);
     expect(cfg.rpcUrls).toEqual([...DEFAULT_TESTNET_RPC_URLS]);
+    expect(explorerUiBaseFromApi(cfg.explorerApi)).toBe(DEFAULT_TESTNET_EXPLORER_UI);
+  });
+
+  it("derives explorer UI links from PULSECHAIN_EXPLORER_API", () => {
+    expect(explorerUiBaseFromApi(DEFAULT_EXPLORER_API)).toBe(DEFAULT_EXPLORER_UI);
+    expect(explorerUiHost(DEFAULT_EXPLORER_API)).toBe("scan.pulsechain.com");
+    expect(explorerUiBaseFromApi("https://custom-scan.example/api")).toBe(
+      "https://custom-scan.example",
+    );
+    expect(explorerUiBaseFromApi("https://api.explorer.example:8443/api")).toBe(
+      "https://explorer.example:8443",
+    );
   });
 
   it("treats empty subgraph env as default public endpoints", () => {

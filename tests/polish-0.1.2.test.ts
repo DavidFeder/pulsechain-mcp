@@ -17,7 +17,7 @@ describe("v0.1.2 polish", () => {
       readFileSync(join(process.cwd(), "package.json"), "utf8"),
     ) as { version: string };
     expect(SERVER_VERSION).toBe(pkg.version);
-    expect(pkg.version).toMatch(/^(0\.(1|2|3|4)\.\d+|1\.0\.\d+)$/);
+    expect(pkg.version).toMatch(/^(0\.(1|2|3|4)\.\d+|1\.\d+\.\d+)$/);
   });
 
   it("loadConfig fails with ConfigError when wallets on without master key", () => {

@@ -3,6 +3,8 @@
 Copy-paste templates for hosting **pulsechain-mcp** over **stdio**.  
 Server version matches **`package.json`** (see `npm pkg get version`).
 
+Published package (research-only): `npx -y pulsechain-mcp`. See the root README. The samples below are the **from source** entry (`node` + absolute `dist/index.js`).
+
 ## Agents: setup path
 
 **Follow [docs/BOOTSTRAP.md](../docs/BOOTSTRAP.md)** end-to-end.
