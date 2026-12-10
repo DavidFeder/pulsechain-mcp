@@ -373,10 +373,40 @@ export function buildDexScreenerBoostsLatestUrl(
   return `${base.replace(/\/$/, "")}/token-boosts/latest/v1`;
 }
 
+export function buildDexScreenerBoostsTopUrl(
+  base: string = DEXSCREENER_API_BASE,
+): string {
+  return `${base.replace(/\/$/, "")}/token-boosts/top/v1`;
+}
+
 export function buildDexScreenerProfilesLatestUrl(
   base: string = DEXSCREENER_API_BASE,
 ): string {
   return `${base.replace(/\/$/, "")}/token-profiles/latest/v1`;
+}
+
+export function buildDexScreenerCommunityTakeoversUrl(
+  base: string = DEXSCREENER_API_BASE,
+): string {
+  return `${base.replace(/\/$/, "")}/community-takeovers/latest/v1`;
+}
+
+export function buildDexScreenerAdsLatestUrl(
+  base: string = DEXSCREENER_API_BASE,
+): string {
+  return `${base.replace(/\/$/, "")}/ads/latest/v1`;
+}
+
+export function buildDexScreenerOrdersUrl(
+  chainId: string,
+  tokenAddress: string,
+  base: string = DEXSCREENER_API_BASE,
+): string {
+  const chain = encodeURIComponent(
+    chainId.trim().toLowerCase() || DEFAULT_DEXSCREENER_CHAIN,
+  );
+  const token = encodeURIComponent(tokenAddress.trim());
+  return `${base.replace(/\/$/, "")}/orders/v1/${chain}/${token}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1228,15 +1258,100 @@ export async function getDexScreenerTokenPairs(
   };
 }
 
+/** Public order fields kept when the upstream object has them. */
+export interface DexScreenerOrderView {
+  chainId?: string;
+  tokenAddress?: string;
+  type?: string;
+  status?: string;
+  paymentTimestamp?: number;
+}
+
+export interface DexScreenerTokenOrders {
+  tokenAddress: string;
+  chainId: string;
+  orders: DexScreenerOrderView[];
+  /** Set when that token's order read failed or the body was not a list. */
+  error?: string;
+}
+
+const DEXSCREENER_ORDER_TOKEN_CAP = 5;
+
+function keptString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/** Copy only the documented order fields. Extra upstream keys are dropped. */
+function normalizeDexScreenerOrder(raw: unknown): DexScreenerOrderView | null {
+  const rec = asRecord(raw);
+  if (!rec) return null;
+  const order: DexScreenerOrderView = {};
+  const chainId = keptString(rec.chainId);
+  const tokenAddress = keptString(rec.tokenAddress);
+  const type = keptString(rec.type);
+  const status = keptString(rec.status);
+  const paymentTimestamp = numOrNull(rec.paymentTimestamp);
+  if (chainId !== undefined) order.chainId = chainId;
+  if (tokenAddress !== undefined) order.tokenAddress = tokenAddress;
+  if (type !== undefined) order.type = type;
+  if (status !== undefined) order.status = status;
+  if (paymentTimestamp != null) order.paymentTimestamp = paymentTimestamp;
+  return Object.keys(order).length > 0 ? order : null;
+}
+
+async function fetchDexScreenerOrdersForTokens(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  chainId: string,
+  tokenAddresses: string[],
+  options: DexScreenerFetchOptions,
+): Promise<DexScreenerTokenOrders[]> {
+  const capped = tokenAddresses.slice(0, DEXSCREENER_ORDER_TOKEN_CAP);
+  return Promise.all(
+    capped.map(async (tokenAddress) => {
+      const url = buildDexScreenerOrdersUrl(chainId, tokenAddress);
+      const res = await dexscreenerGetJson(url, config, options);
+      if (!res.ok) {
+        return {
+          tokenAddress,
+          chainId,
+          orders: [],
+          error: res.reason,
+        };
+      }
+      if (!Array.isArray(res.body)) {
+        return {
+          tokenAddress,
+          chainId,
+          orders: [],
+          error: "DexScreener orders body was not a list",
+        };
+      }
+      const orders: DexScreenerOrderView[] = [];
+      for (const item of res.body) {
+        const order = normalizeDexScreenerOrder(item);
+        if (order) orders.push(order);
+      }
+      return { tokenAddress, chainId, orders };
+    }),
+  );
+}
+
 export async function getDexScreenerTokens(
   config: Pick<AppConfig, "httpTimeoutMs">,
   tokenAddresses: string[],
   options: {
     chainId?: string;
+    includeOrders?: boolean;
     fetchImpl?: DexFetch;
     skipSpacing?: boolean;
   } = {},
-): Promise<DexScreenerResult<{ tokens: string[]; pairs: DexScreenerPairSummary[] }>> {
+): Promise<
+  DexScreenerResult<{
+    tokens: string[];
+    pairs: DexScreenerPairSummary[];
+    orders?: DexScreenerTokenOrders[];
+  }>
+> {
   const chainId = (options.chainId ?? DEFAULT_DEXSCREENER_CHAIN).toLowerCase();
   const tokens = tokenAddresses.map((t) => t.trim()).filter(Boolean);
   if (tokens.length === 0) {
@@ -1265,46 +1380,101 @@ export async function getDexScreenerTokens(
     });
   }
   const pairs = normalizePairList(res.body);
+  const includeOrders = options.includeOrders === true;
+  const orders = includeOrders
+    ? await fetchDexScreenerOrdersForTokens(config, chainId, limited, options)
+    : undefined;
   return {
     ok: true,
     source: "dexscreener",
     chainId,
     pairCount: pairs.length,
-    data: { tokens: limited, pairs },
+    data: includeOrders
+      ? { tokens: limited, pairs, orders }
+      : { tokens: limited, pairs },
   };
+}
+
+function filterDexScreenerChainItems(
+  items: unknown[],
+  chainId: string,
+  pulsechainOnly: boolean,
+): unknown[] {
+  if (!pulsechainOnly) return items;
+  const want = chainId.toLowerCase();
+  return items.filter((item) => {
+    const rec = asRecord(item);
+    return rec !== null && str(rec.chainId).toLowerCase() === want;
+  });
 }
 
 export async function getDexScreenerBoostsLatest(
   config: Pick<AppConfig, "httpTimeoutMs">,
   options: {
     chainId?: string;
+    /** Omit or "latest" keeps today's payload. "top" may add ranking. */
+    ranking?: "latest" | "top";
     pulsechainOnly?: boolean;
     fetchImpl?: DexFetch;
     skipSpacing?: boolean;
   } = {},
-): Promise<DexScreenerResult<{ boosts: unknown[] }>> {
-  const url = buildDexScreenerBoostsLatestUrl();
+): Promise<DexScreenerResult<{ boosts: unknown[]; ranking?: "top" }>> {
+  const ranking = options.ranking === "top" ? "top" : "latest";
+  const url =
+    ranking === "top"
+      ? buildDexScreenerBoostsTopUrl()
+      : buildDexScreenerBoostsLatestUrl();
+  const path =
+    ranking === "top" ? "/token-boosts/top/v1" : "/token-boosts/latest/v1";
   const res = await dexscreenerGetJson(url, config, options);
   if (!res.ok) {
     return softFail(res.reason, {
       status: res.status,
-      path: "/token-boosts/latest/v1",
+      path,
     });
   }
-  let boosts = Array.isArray(res.body) ? res.body : [];
   const chainId = options.chainId ?? DEFAULT_DEXSCREENER_CHAIN;
-  if (options.pulsechainOnly !== false) {
-    boosts = boosts.filter((b) => {
-      const r = asRecord(b);
-      return r && str(r.chainId).toLowerCase() === chainId.toLowerCase();
-    });
-  }
+  const pulsechainOnly = options.pulsechainOnly !== false;
+  const boosts = filterDexScreenerChainItems(
+    Array.isArray(res.body) ? res.body : [],
+    chainId,
+    pulsechainOnly,
+  );
   return {
     ok: true,
     source: "dexscreener",
     chainId,
-    pulsechainOnly: options.pulsechainOnly !== false,
-    data: { boosts },
+    pulsechainOnly,
+    data: ranking === "top" ? { boosts, ranking: "top" } : { boosts },
+  };
+}
+
+export type DexScreenerProfileFeed = "profiles" | "community_takeovers" | "ads";
+
+export type DexScreenerProfilesData =
+  | { profiles: unknown[] }
+  | { feed: "community_takeovers"; takeovers: unknown[] }
+  | { feed: "ads"; ads: unknown[] };
+
+function profileFeedRequest(feed: DexScreenerProfileFeed): {
+  url: string;
+  path: string;
+} {
+  if (feed === "community_takeovers") {
+    return {
+      url: buildDexScreenerCommunityTakeoversUrl(),
+      path: "/community-takeovers/latest/v1",
+    };
+  }
+  if (feed === "ads") {
+    return {
+      url: buildDexScreenerAdsLatestUrl(),
+      path: "/ads/latest/v1",
+    };
+  }
+  return {
+    url: buildDexScreenerProfilesLatestUrl(),
+    path: "/token-profiles/latest/v1",
   };
 }
 
@@ -1312,32 +1482,43 @@ export async function getDexScreenerProfilesLatest(
   config: Pick<AppConfig, "httpTimeoutMs">,
   options: {
     chainId?: string;
+    /** Omit or "profiles" returns { profiles } with no feed field. */
+    feed?: DexScreenerProfileFeed;
     pulsechainOnly?: boolean;
     fetchImpl?: DexFetch;
     skipSpacing?: boolean;
   } = {},
-): Promise<DexScreenerResult<{ profiles: unknown[] }>> {
-  const url = buildDexScreenerProfilesLatestUrl();
-  const res = await dexscreenerGetJson(url, config, options);
+): Promise<DexScreenerResult<DexScreenerProfilesData>> {
+  const feed: DexScreenerProfileFeed =
+    options.feed === "community_takeovers" || options.feed === "ads"
+      ? options.feed
+      : "profiles";
+  const request = profileFeedRequest(feed);
+  const res = await dexscreenerGetJson(request.url, config, options);
   if (!res.ok) {
     return softFail(res.reason, {
       status: res.status,
-      path: "/token-profiles/latest/v1",
+      path: request.path,
     });
   }
-  let profiles = Array.isArray(res.body) ? res.body : [];
   const chainId = options.chainId ?? DEFAULT_DEXSCREENER_CHAIN;
-  if (options.pulsechainOnly !== false) {
-    profiles = profiles.filter((p) => {
-      const r = asRecord(p);
-      return r && str(r.chainId).toLowerCase() === chainId.toLowerCase();
-    });
-  }
+  const pulsechainOnly = options.pulsechainOnly !== false;
+  const items = filterDexScreenerChainItems(
+    Array.isArray(res.body) ? res.body : [],
+    chainId,
+    pulsechainOnly,
+  );
+  const data: DexScreenerProfilesData =
+    feed === "community_takeovers"
+      ? { feed, takeovers: items }
+      : feed === "ads"
+        ? { feed, ads: items }
+        : { profiles: items };
   return {
     ok: true,
     source: "dexscreener",
     chainId,
-    pulsechainOnly: options.pulsechainOnly !== false,
-    data: { profiles },
+    pulsechainOnly,
+    data,
   };
 }

@@ -30,10 +30,19 @@ import {
   DEXSCREENER_PULSECHAIN_ID,
   DEXSCREENER_SEARCH_GUIDANCE,
   buildCatalogSearchCoverage,
+  buildDexScreenerAdsLatestUrl,
+  buildDexScreenerBoostsLatestUrl,
+  buildDexScreenerBoostsTopUrl,
+  buildDexScreenerCommunityTakeoversUrl,
+  buildDexScreenerOrdersUrl,
   buildDexScreenerPairUrl,
+  buildDexScreenerProfilesLatestUrl,
   buildDexScreenerSearchUrl,
   buildDexScreenerTokenPairsUrl,
   buildDexScreenerTokensUrl,
+  getDexScreenerBoostsLatest,
+  getDexScreenerProfilesLatest,
+  getDexScreenerTokens,
   composeSearchGuidance,
   dexscreenerGetJson,
   extractPairsFromResponse,
@@ -121,6 +130,24 @@ describe("DexScreener URL builders (shipped)", () => {
     );
     expect(buildDexScreenerTokensUrl("pulsechain", [token, HEX_ADDRESS])).toBe(
       `${DEXSCREENER_API_BASE}/tokens/v1/pulsechain/${encodeURIComponent(`${token},${HEX_ADDRESS}`)}`,
+    );
+    expect(buildDexScreenerBoostsLatestUrl()).toBe(
+      `${DEXSCREENER_API_BASE}/token-boosts/latest/v1`,
+    );
+    expect(buildDexScreenerBoostsTopUrl()).toBe(
+      `${DEXSCREENER_API_BASE}/token-boosts/top/v1`,
+    );
+    expect(buildDexScreenerProfilesLatestUrl()).toBe(
+      `${DEXSCREENER_API_BASE}/token-profiles/latest/v1`,
+    );
+    expect(buildDexScreenerCommunityTakeoversUrl()).toBe(
+      `${DEXSCREENER_API_BASE}/community-takeovers/latest/v1`,
+    );
+    expect(buildDexScreenerAdsLatestUrl()).toBe(
+      `${DEXSCREENER_API_BASE}/ads/latest/v1`,
+    );
+    expect(buildDexScreenerOrdersUrl("ethereum", token)).toBe(
+      `${DEXSCREENER_API_BASE}/orders/v1/ethereum/${token}`,
     );
   });
 });
@@ -1064,5 +1091,310 @@ describe("DexScreener chain selector", () => {
     expect(
       described.find((tool) => tool.name === "dexscreener_pair")?.description,
     ).toMatch(/Omit chain/);
+  });
+});
+
+describe("DexScreener boost, profile, and order reads", () => {
+  const cfg = { httpTimeoutMs: 5_000 };
+  const pulseBoost = {
+    chainId: "pulsechain",
+    tokenAddress: PLSX_ADDRESS,
+    amount: 10,
+    description: "pulse boost",
+  };
+  const ethBoost = {
+    chainId: "ethereum",
+    tokenAddress: HEX_ADDRESS,
+    amount: 4,
+    description: "eth boost",
+  };
+
+  function jsonResponse(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  it("keeps the default boosts URL and shape", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(String(url)).toBe(`${DEXSCREENER_API_BASE}/token-boosts/latest/v1`);
+      return jsonResponse([pulseBoost, ethBoost]);
+    });
+    const options = {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      skipSpacing: true,
+    };
+    const omitted = await getDexScreenerBoostsLatest(cfg, options);
+    const latest = await getDexScreenerBoostsLatest(cfg, {
+      ...options,
+      ranking: "latest",
+    });
+    for (const result of [omitted, latest]) {
+      expect(result.ok).toBe(true);
+      if (!result.ok) continue;
+      expect(result.data).toEqual({ boosts: [pulseBoost] });
+      expect(result.data).not.toHaveProperty("ranking");
+    }
+  });
+
+  it("reads top boosts and still filters by chain", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(String(url)).toBe(`${DEXSCREENER_API_BASE}/token-boosts/top/v1`);
+      return jsonResponse([pulseBoost, ethBoost]);
+    });
+    const result = await getDexScreenerBoostsLatest(cfg, {
+      ranking: "top",
+      chainId: "ethereum",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      skipSpacing: true,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data).toEqual({ boosts: [ethBoost], ranking: "top" });
+  });
+
+  it("keeps the default profiles shape", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(String(url)).toBe(
+        `${DEXSCREENER_API_BASE}/token-profiles/latest/v1`,
+      );
+      return jsonResponse([pulseBoost, ethBoost]);
+    });
+    const options = {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      skipSpacing: true,
+    };
+    const omitted = await getDexScreenerProfilesLatest(cfg, options);
+    const profiles = await getDexScreenerProfilesLatest(cfg, {
+      ...options,
+      feed: "profiles",
+    });
+    for (const result of [omitted, profiles]) {
+      expect(result.ok).toBe(true);
+      if (!result.ok) continue;
+      expect(result.data).toEqual({ profiles: [pulseBoost] });
+      expect(result.data).not.toHaveProperty("feed");
+    }
+  });
+
+  it("filters community takeovers and ads to the requested chain", async () => {
+    const takeover = {
+      chainId: "ethereum",
+      tokenAddress: HEX_ADDRESS,
+      claimDate: "2026-01-01",
+      description: "takeover",
+    };
+    const otherTakeover = {
+      chainId: "pulsechain",
+      tokenAddress: PLSX_ADDRESS,
+      claimDate: "2026-01-02",
+    };
+    const ad = {
+      chainId: "ethereum",
+      tokenAddress: HEX_ADDRESS,
+      type: "tokenAd",
+      impressions: 12,
+    };
+    const otherAd = {
+      chainId: "solana",
+      tokenAddress: "So111",
+      type: "tokenAd",
+    };
+    const fetchImpl = vi.fn(async (url: string) => {
+      const text = String(url);
+      if (text.endsWith("/community-takeovers/latest/v1")) {
+        return jsonResponse([otherTakeover, takeover]);
+      }
+      if (text.endsWith("/ads/latest/v1")) {
+        return jsonResponse([otherAd, ad]);
+      }
+      throw new Error(`unexpected ${text}`);
+    });
+    const options = {
+      chainId: "ethereum",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      skipSpacing: true,
+    };
+    const takeovers = await getDexScreenerProfilesLatest(cfg, {
+      ...options,
+      feed: "community_takeovers",
+    });
+    const ads = await getDexScreenerProfilesLatest(cfg, {
+      ...options,
+      feed: "ads",
+    });
+    expect(takeovers.ok).toBe(true);
+    expect(ads.ok).toBe(true);
+    if (!takeovers.ok || !ads.ok) return;
+    expect(takeovers.data).toEqual({
+      feed: "community_takeovers",
+      takeovers: [takeover],
+    });
+    expect(ads.data).toEqual({ feed: "ads", ads: [ad] });
+    if ("takeovers" in takeovers.data) {
+      expect(takeovers.data.takeovers[0]).toEqual(takeover);
+      expect(takeovers.data).not.toHaveProperty("profiles");
+    }
+    if ("ads" in ads.data) {
+      expect(ads.data.ads[0]).toEqual(ad);
+    }
+  });
+
+  it("omits orders unless includeOrders is true", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(String(url)).not.toContain("/orders/");
+      return jsonResponse({ pairs: [SAMPLE_PAIR] });
+    });
+    const result = await getDexScreenerTokens(cfg, [PLSX_ADDRESS, HEX_ADDRESS], {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      skipSpacing: true,
+      includeOrders: false,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data).not.toHaveProperty("orders");
+    expect(Object.keys(result.data).sort()).toEqual(["pairs", "tokens"]);
+    expect(result.data.pairs).toHaveLength(1);
+    expect(result.data.tokens).toEqual([PLSX_ADDRESS, HEX_ADDRESS]);
+  });
+
+  it("includeOrders fetches at most 5 and records a soft failure without dropping pairs", async () => {
+    const tokens = Array.from({ length: 6 }, (_, index) =>
+      `0x${(index + 1).toString(16).padStart(40, "0")}`,
+    );
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (url: string) => {
+      const text = String(url);
+      urls.push(text);
+      if (text.includes("/orders/v1/")) {
+        if (text.includes(tokens[1]!)) return new Response("nope", { status: 503 });
+        if (text.includes(tokens[2]!)) return jsonResponse({ not: "a list" });
+        return jsonResponse([
+          {
+            chainId: "pulsechain",
+            tokenAddress: tokens[0],
+            type: "tokenProfile",
+            status: "approved",
+            paymentTimestamp: 1_700_000_000_000,
+            amount: 99,
+          },
+        ]);
+      }
+      return jsonResponse({ pairs: [SAMPLE_PAIR] });
+    });
+    const result = await getDexScreenerTokens(cfg, tokens, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      skipSpacing: true,
+      includeOrders: true,
+    });
+    const orderUrls = urls.filter((url) => url.includes("/orders/v1/"));
+    expect(orderUrls).toHaveLength(5);
+    expect(orderUrls.some((url) => url.includes(tokens[5]!))).toBe(false);
+    expect(urls.some((url) => url.includes("/tokens/v1/"))).toBe(true);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.pairs).toHaveLength(1);
+    expect(result.data.tokens).toHaveLength(6);
+    expect(result.data.orders).toHaveLength(5);
+    const failed = result.data.orders?.find(
+      (row) => row.tokenAddress === tokens[1],
+    );
+    expect(failed?.orders).toEqual([]);
+    expect(failed?.error).toMatch(/503/);
+    const bad = result.data.orders?.find((row) => row.tokenAddress === tokens[2]);
+    expect(bad?.orders).toEqual([]);
+    expect(bad?.error).toMatch(/not a list/);
+    const kept = result.data.orders?.[0]?.orders[0];
+    expect(kept).toEqual({
+      chainId: "pulsechain",
+      tokenAddress: tokens[0],
+      type: "tokenProfile",
+      status: "approved",
+      paymentTimestamp: 1_700_000_000_000,
+    });
+    expect(kept).not.toHaveProperty("amount");
+  });
+
+  it("tool handlers keep default URLs and forward the new options", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        urls.push(url);
+        if (url.includes("/orders/")) return jsonResponse([]);
+        if (url.includes("/tokens/v1/")) return jsonResponse({ pairs: [SAMPLE_PAIR] });
+        return jsonResponse([pulseBoost, ethBoost]);
+      }),
+    );
+    resetToolRegistry();
+    const handlers = new Map<
+      string,
+      (args: Record<string, unknown>) => Promise<{
+        content: Array<{ text: string }>;
+        isError?: boolean;
+      }>
+    >();
+    registerDexScreenerTools(
+      {
+        registerTool: (name: string, _config: unknown, cb: unknown) => {
+          handlers.set(
+            name,
+            cb as (args: Record<string, unknown>) => Promise<{
+              content: Array<{ text: string }>;
+              isError?: boolean;
+            }>,
+          );
+        },
+      } as never,
+      cfg as never,
+    );
+
+    const latest = await handlers.get("dexscreener_boosts_latest")!({});
+    expect(urls.at(-1)).toBe(`${DEXSCREENER_API_BASE}/token-boosts/latest/v1`);
+    const latestBody = JSON.parse(latest.content[0]!.text) as {
+      data?: { data?: { ranking?: string; boosts?: unknown[] } };
+    };
+    expect(latestBody.data?.data).not.toHaveProperty("ranking");
+    expect(latestBody.data?.data?.boosts).toEqual([pulseBoost]);
+
+    await handlers.get("dexscreener_boosts_latest")!({ ranking: "top" });
+    expect(urls.at(-1)).toBe(`${DEXSCREENER_API_BASE}/token-boosts/top/v1`);
+
+    const conflict = await handlers.get("dexscreener_boosts_latest")!({
+      chain: "ethereum",
+      chainId: "pulsechain",
+      ranking: "top",
+    });
+    expect(conflict.isError).toBe(true);
+
+    const profiles = await handlers.get("dexscreener_profiles_latest")!({});
+    expect(urls.at(-1)).toBe(`${DEXSCREENER_API_BASE}/token-profiles/latest/v1`);
+    const profilesBody = JSON.parse(profiles.content[0]!.text) as {
+      data?: { data?: { profiles?: unknown[]; feed?: string } };
+    };
+    expect(profilesBody.data?.data).toEqual({ profiles: [pulseBoost] });
+
+    await handlers.get("dexscreener_profiles_latest")!({
+      feed: "community_takeovers",
+      chain: "ethereum",
+    });
+    expect(urls.at(-1)).toBe(
+      `${DEXSCREENER_API_BASE}/community-takeovers/latest/v1`,
+    );
+    await handlers.get("dexscreener_profiles_latest")!({ feed: "ads" });
+    expect(urls.at(-1)).toBe(`${DEXSCREENER_API_BASE}/ads/latest/v1`);
+
+    await handlers.get("dexscreener_tokens")!({ tokenAddresses: [PLSX_ADDRESS] });
+    expect(urls.some((url) => url.includes("/orders/"))).toBe(false);
+
+    await handlers.get("dexscreener_tokens")!({
+      tokenAddresses: [PLSX_ADDRESS],
+      includeOrders: true,
+    });
+    expect(
+      urls.some((url) => url.includes(`/orders/v1/pulsechain/${PLSX_ADDRESS}`)),
+    ).toBe(true);
   });
 });

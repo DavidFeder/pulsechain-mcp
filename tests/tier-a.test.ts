@@ -11,8 +11,12 @@ import {
   DEFILLAMA_ETHEREUM_CHAIN,
   buildDefiLlamaChainsUrl,
   buildDefiLlamaCoinChartUrl,
+  buildDefiLlamaDexOverviewUrl,
+  buildDefiLlamaFeesOverviewUrl,
   buildDefiLlamaHistoricalChainTvlUrl,
   buildDefiLlamaProtocolsUrl,
+  buildDefiLlamaStablecoinChainsUrl,
+  DEFILLAMA_STABLECOINS_API_BASE,
   extractPulseChainTvlFromChainTvls,
   findNamedChainRow,
   findPulseChainRow,
@@ -93,6 +97,15 @@ describe("DefiLlama URL builders (shipped)", () => {
     expect(DEFILLAMA_ETHEREUM_CHAIN).toBe("Ethereum");
     expect(buildDefiLlamaHistoricalChainTvlUrl()).toBe(
       `${DEFILLAMA_API_BASE}/v2/historicalChainTvl/Ethereum`,
+    );
+    expect(buildDefiLlamaDexOverviewUrl()).toBe(
+      `${DEFILLAMA_API_BASE}/overview/dexs/Ethereum?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true`,
+    );
+    expect(buildDefiLlamaFeesOverviewUrl()).toBe(
+      `${DEFILLAMA_API_BASE}/overview/fees/Ethereum?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true`,
+    );
+    expect(buildDefiLlamaStablecoinChainsUrl()).toBe(
+      `${DEFILLAMA_STABLECOINS_API_BASE}/stablecoinchains`,
     );
     expect(
       buildDefiLlamaCoinChartUrl(
@@ -178,6 +191,9 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.top_gainers).toEqual([]);
     expect(overview.signing).toBe(false);
     expect(overview.error).toMatch(/503/);
+    expect(overview.defillama_dex).toBeNull();
+    expect(overview.defillama_fees).toBeNull();
+    expect(overview.stablecoins).toBeNull();
     const history = await getEthereumTokenHistory(
       { httpTimeoutMs: 1000 },
       "0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39",
@@ -188,6 +204,196 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(history.history).toEqual([]);
     expect(history.signing).toBe(false);
     expect(history.error).toMatch(/503/);
+  });
+
+  function marketFetch(route: (url: string) => Response) {
+    return async (url: string) => route(String(url));
+  }
+
+  it("fills separate DefiLlama sections and leaves PulseX volume empty", async () => {
+    const fetchImpl = marketFetch((url) => {
+      if (url.includes("/v2/chains")) {
+        return new Response(
+          JSON.stringify([
+            { name: "EthereumClassic", tvl: 1, tokenSymbol: "ETC" },
+            {
+              name: "Ethereum",
+              tvl: 100,
+              tokenSymbol: "ETH",
+              gecko_id: "ethereum",
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/v2/historicalChainTvl/")) {
+        return new Response(
+          JSON.stringify([
+            { date: 1_700_000_000, tvl: 90 },
+            { date: 1_700_086_400, tvl: 95 },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/overview/dexs/")) {
+        return new Response(
+          JSON.stringify({
+            total24h: 10,
+            total48hto24h: 0,
+            total7d: 70,
+            change_1d: 1.5,
+            protocols: [{ name: "Uni", volume: 999 }],
+            totalDataChart: [[1, 2]],
+            breakdown24h: { Uni: 999 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/overview/fees/")) {
+        return new Response(
+          JSON.stringify({
+            total24h: 3,
+            total7d: "nope",
+            change_1d: 0,
+            protocols: [{ name: "Aave" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("stablecoinchains")) {
+        return new Response(
+          JSON.stringify([
+            {
+              name: "EthereumClassic",
+              totalCirculatingUSD: { peggedUSD: 5, peggedEUR: 1 },
+            },
+            {
+              name: "Ethereum",
+              totalCirculatingUSD: { peggedUSD: 42, peggedEUR: 7 },
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const overview = await getEthereumMarketOverview(
+      { httpTimeoutMs: 1000 },
+      { fetchImpl },
+    );
+    expect(overview.tvl_usd).toBe(100);
+    expect(overview.daily).toHaveLength(2);
+    expect(overview.volume_24h).toBeNull();
+    expect(overview.volume_change_24h).toBeNull();
+    expect(overview.pls_price_usd).toBeNull();
+    expect(overview.pair_count).toBeNull();
+    expect(overview.tx_count).toBeNull();
+    expect(overview.top_gainers).toEqual([]);
+    expect(overview.top_losers).toEqual([]);
+    expect(overview.defillama_dex).toEqual({
+      volume_24h: 10,
+      volume_previous_24h: 0,
+      volume_7d: 70,
+      change_1d: 1.5,
+      source: "defillama",
+      note: expect.stringMatching(/not PulseX/),
+    });
+    expect(overview.defillama_dex?.note).toMatch(/volume_24h/);
+    expect(JSON.stringify(overview.defillama_dex)).not.toMatch(/Uni|protocols|breakdown/);
+    expect(overview.defillama_fees).toMatchObject({
+      fees_24h: 3,
+      fees_previous_24h: null,
+      fees_7d: null,
+      change_1d: 0,
+      source: "defillama",
+    });
+    expect(overview.defillama_fees?.note).toMatch(/not a gas quote/i);
+    expect(overview.defillama_fees?.note).toMatch(/not a transaction/i);
+    expect(JSON.stringify(overview.defillama_fees)).not.toMatch(/Aave|protocols/);
+    expect(overview.stablecoins).toMatchObject({
+      circulating_usd: 42,
+      source: "defillama",
+    });
+    expect(overview.stablecoins?.note).toMatch(/USD-pegged/);
+    expect(overview.signing).toBe(false);
+    expect(overview.method).toMatch(/PulseX volume/);
+    expect(overview.method).toMatch(/not filled/);
+    expect(overview.note).toMatch(/PLS price/);
+    expect(overview.note).toMatch(/gainers are not filled/);
+    expect(overview.error).toBeNull();
+  });
+
+  it("keeps TVL when the DEX, fees, and stablecoin reads fail", async () => {
+    const fetchImpl = marketFetch((url) => {
+      if (url.includes("/v2/chains")) {
+        return new Response(
+          JSON.stringify([{ name: "Ethereum", tvl: 77, tokenSymbol: "ETH" }]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/v2/historicalChainTvl/")) {
+        return new Response(
+          JSON.stringify([{ date: 1_700_000_000, tvl: 70 }]),
+          { status: 200 },
+        );
+      }
+      return new Response("nope", { status: 503 });
+    });
+    const overview = await getEthereumMarketOverview(
+      { httpTimeoutMs: 1000 },
+      { fetchImpl },
+    );
+    expect(overview.tvl_usd).toBe(77);
+    expect(overview.daily).toHaveLength(1);
+    expect(overview.volume_24h).toBeNull();
+    expect(overview.volume_change_24h).toBeNull();
+    expect(overview.pls_price_usd).toBeNull();
+    expect(overview.pair_count).toBeNull();
+    expect(overview.tx_count).toBeNull();
+    expect(overview.top_gainers).toEqual([]);
+    expect(overview.top_losers).toEqual([]);
+    expect(overview.defillama_dex).toBeNull();
+    expect(overview.defillama_fees).toBeNull();
+    expect(overview.stablecoins).toBeNull();
+    expect(overview.error).toBeNull();
+  });
+
+  it("drops only the DefiLlama section whose request failed", async () => {
+    const fetchImpl = marketFetch((url) => {
+      if (url.includes("/v2/chains")) {
+        return new Response(
+          JSON.stringify([{ name: "Ethereum", tvl: 88 }]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/v2/historicalChainTvl/")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/overview/fees/")) {
+        return new Response("nope", { status: 503 });
+      }
+      if (url.includes("/overview/dexs/")) {
+        return new Response(JSON.stringify({ total24h: 4 }), { status: 200 });
+      }
+      if (url.includes("stablecoinchains")) {
+        return new Response(
+          JSON.stringify([
+            { name: "Ethereum", totalCirculatingUSD: { peggedUSD: 9 } },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const overview = await getEthereumMarketOverview(
+      { httpTimeoutMs: 1000 },
+      { fetchImpl },
+    );
+    expect(overview.tvl_usd).toBe(88);
+    expect(overview.volume_24h).toBeNull();
+    expect(overview.defillama_dex?.volume_24h).toBe(4);
+    expect(overview.defillama_fees).toBeNull();
+    expect(overview.stablecoins?.circulating_usd).toBe(9);
   });
 });
 
