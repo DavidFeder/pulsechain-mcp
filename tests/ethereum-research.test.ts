@@ -2,7 +2,7 @@
  * Optional Ethereum mainnet research reads.
  * PulseChain defaults and the wallet surface stay on their existing path.
  */
-import { encodeFunctionData, encodeFunctionResult } from "viem";
+import { encodeFunctionData, encodeFunctionResult, erc20Abi } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -44,6 +44,7 @@ import {
   ethGetPortfolio,
   ethGetTokenAllowance,
   ethGetTokenBalance,
+  ethGetTokenInfo,
   ethGetTransactionHistory,
   ethMulticall,
   ethereumExplorerRead,
@@ -814,10 +815,16 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     expect(price.price_usd).toBe(0.004);
     expect(price.price_pls).toBeNull();
     expect(price.txns_h24).toBeNull();
+    expect(price.fdv).toBeNull();
+    expect(price.price_native).toBeNull();
+    expect(price.quote_token).toEqual({ address: OWNER, symbol: "USD" });
     expect(price.signing).toBe(false);
     const liquidity = await ethTokenLiquidity(loadConfig({}), HEX, 10);
     expect(liquidity.pair_count).toBe(2);
     expect(liquidity.total_liquidity_usd).toBe(500000);
+    expect(liquidity.pairs[0]?.price_usd).toBe(0.004);
+    expect(liquidity.pairs[0]?.price_change_h24).toBe(1.5);
+    expect(liquidity.pairs[1]?.price_usd).toBeNull();
     expect(liquidity.signing).toBe(false);
     vi.stubGlobal("fetch", async () => {
       return new Response(JSON.stringify([pair(OWNER, "99")]), {
@@ -827,7 +834,69 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     });
     const missing = await ethTokenPrice(loadConfig({}), HEX);
     expect(missing.price_usd).toBeNull();
+    expect(missing.fdv).toBeNull();
+    expect(missing.quote_token).toBeNull();
     expect(missing.note).toMatch(/not invented|No public DexScreener/i);
+  });
+
+  it("reads Ethereum totalSupply from RPC and keeps a missing supply null", async () => {
+    const selector = (name: "name" | "symbol" | "decimals" | "totalSupply") =>
+      encodeFunctionData({ abi: erc20Abi, functionName: name }).slice(0, 10).toLowerCase();
+    const encoded = (name: "name" | "symbol" | "decimals" | "totalSupply", result: unknown) =>
+      encodeFunctionResult({
+        abi: erc20Abi,
+        functionName: name,
+        result: result as never,
+      });
+    setMultiRpcFetch(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        id?: unknown;
+        method?: string;
+        params?: unknown[];
+      };
+      if (body.method === "eth_chainId") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: "0x1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      const tx = body.params?.[0] as { data?: string } | undefined;
+      const sel = String(tx?.data ?? "").slice(0, 10).toLowerCase();
+      const result =
+        sel === selector("name")
+          ? encoded("name", "Hex")
+          : sel === selector("symbol")
+            ? encoded("symbol", "HEX")
+            : sel === selector("decimals")
+              ? encoded("decimals", 8)
+              : sel === selector("totalSupply")
+                ? encoded("totalSupply", 1000n)
+                : null;
+      if (!result) {
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: body.id, error: { message: `unexpected ${sel}` } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }, "ethereum");
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(JSON.stringify({ status: "0", message: "no", result: null }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const info = await ethGetTokenInfo(loadConfig({}), HEX);
+    expect(info.chainId).toBe(1);
+    expect(info.total_supply_raw).toBe("1000");
+    expect(info.total_supply_source).toBe("rpc");
+    expect(info.total_supply_formatted).toBe("0.00001");
+    expect(info.pulsechain_subgraph).toBe(false);
   });
 
   it("scores an Ethereum token without treating missing PulseX liquidity as zero", async () => {

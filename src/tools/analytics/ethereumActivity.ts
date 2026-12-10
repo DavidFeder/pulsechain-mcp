@@ -19,6 +19,7 @@ import {
   ETHEREUM_EXTENDED_QUOTE_ANCHORS,
   ETHEREUM_MAJOR_QUOTE_ANCHORS,
   ETHEREUM_WETH_ANCHOR,
+  ethereumPairWindows,
   loadEthereumQuotePairs,
   type EthereumQuoteUniverse,
 } from "./ethereumRankings.js";
@@ -29,18 +30,21 @@ const WETH_NOTE =
 const ACTIVITY_NOTE =
   "DexScreener publishes pair volume and transaction counts, not individual swaps. " +
   "swaps stays empty. A missing volume, liquidity, or transaction count stays null and is not scored as zero. " +
+  "h1 and h6 volume and transaction windows are included when published. A missing window stays null. " +
   "This is not PulseX. " +
   WETH_NOTE;
 
 const MAJOR_ACTIVITY_NOTE =
   "DexScreener publishes pair volume and transaction counts, not individual swaps. " +
   "swaps stays empty. A missing volume, liquidity, or transaction count stays null and is not scored as zero. " +
+  "h1 and h6 volume and transaction windows are included when published. A missing window stays null. " +
   "This is not PulseX. " +
   "Pools include Ethereum WETH, USDC, USDT, or DAI. On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
 
 const EXTENDED_ACTIVITY_NOTE =
   "DexScreener publishes pair volume and transaction counts, not individual swaps. " +
   "swaps stays empty. A missing volume, liquidity, or transaction count stays null and is not scored as zero. " +
+  "h1 and h6 volume and transaction windows are included when published. A missing window stays null. " +
   "This is not PulseX. " +
   "Pools include Ethereum WETH, USDC, USDT, DAI, or WBTC. On PulseChain those same addresses are state-fork copies, not bridged e* tokens. WBTC here is not bridged eWBTC.";
 
@@ -116,7 +120,8 @@ function txCountH24(pair: DexScreenerPairSummary): number | null {
   return window.buys + window.sells;
 }
 
-export function ethereumActivityRow(pair: DexScreenerPairSummary) {
+export function ethereumActivityRow(pair: DexScreenerPairSummary, nowMs: number = Date.now()) {
+  const windows = ethereumPairWindows(pair, nowMs);
   return {
     pair_address: pair.pairAddress,
     dex: pair.dexId,
@@ -124,9 +129,16 @@ export function ethereumActivityRow(pair: DexScreenerPairSummary) {
     base_token: side(pair.baseToken),
     quote_token: side(pair.quoteToken),
     volume_usd_h24: volumeH24(pair),
+    volume_usd_h1: windows.volume_usd_h1 ?? null,
+    volume_usd_h6: windows.volume_usd_h6 ?? null,
+    price_change_h24: windows.price_change_h24 ?? null,
     liquidity_usd: liquidityUsd(pair),
+    txns_h1: windows.txns_h1 ?? null,
+    txns_h6: windows.txns_h6 ?? null,
     txns_h24: txnWindow(pair, "h24"),
     tx_count_h24: txCountH24(pair),
+    pair_created_at: windows.pair_created_at ?? null,
+    age_days: windows.age_days ?? null,
   };
 }
 

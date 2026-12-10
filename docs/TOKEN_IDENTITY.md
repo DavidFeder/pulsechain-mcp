@@ -93,7 +93,7 @@ Resource: `pulsechain://tokens/core` embeds dual-DAI and token-origin guidance.
 | Same address, state-fork vs e* | `get_token_info` with `crossChain=true` (no RPC). Example: `0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39` |
 | Address risk, deployer, funding, or holder rank | `check_address_risk`, `get_deployer_reputation`, `get_funding_tree`, or `get_holder_rank` with `chain=ethereum` |
 | Heuristic safety or holder leagues | `get_token_safety` or `get_holder_leagues` with `chain=ethereum` |
-| Ethereum WETH-pool rankings, honeypot screen, or scam heuristic | `get_top_tokens`, `get_top_pairs`, `get_honeypots`, or `get_scam_alerts` with `chain=ethereum`. `quotes=major` also includes USDC, USDT, and DAI. `quotes=extended` adds WBTC |
+| Ethereum WETH-pool rankings, honeypot screen, or scam heuristic | `get_top_tokens`, `get_top_pairs`, `get_honeypots`, or `get_scam_alerts` with `chain=ethereum`. `quotes=major` also includes USDC, USDT, and DAI. `quotes=extended` adds WBTC. Ranked pairs include published h1 and h6 volume, the h24 price change, and pair age |
 | Ethereum DefiLlama TVL or protocols | `defillama_pulsechain_tvl` or `defillama_pulsechain_protocols` with `chain=ethereum` |
 | DexScreener on Ethereum | any `dexscreener_*` tool with `chain=ethereum` |
 | Official bridge mediators, pairs, AMB views, or a message id | `omnibridge_info` |

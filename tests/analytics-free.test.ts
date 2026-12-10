@@ -1261,6 +1261,54 @@ describe("ethereum WETH rankings", () => {
     expect(ranked.note).toMatch(/not bridged e\* tokens/);
     expect(ranked.signing).toBe(false);
   });
+
+  it("keeps published short windows and omits a missing figure", async () => {
+    const { FORK_WETH_ADDRESS } = await import("../src/constants.js");
+    const createdSeconds = Math.floor(Date.now() / 1000) - 10 * 86_400;
+    const pair = {
+      chainId: "ethereum",
+      dexId: "uniswap",
+      url: "https://dexscreener.com/ethereum/pair",
+      pairAddress: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      baseToken: {
+        address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        name: "Bee",
+        symbol: "BEE",
+      },
+      quoteToken: {
+        address: FORK_WETH_ADDRESS,
+        name: "WETH",
+        symbol: "WETH",
+      },
+      priceUsd: "2",
+      priceChange: { h24: 4.5 },
+      volume: { h24: 80, h6: 20, h1: 3 },
+      liquidity: { usd: 1000 },
+      txns: { h24: { buys: 2, sells: 1 }, h1: { buys: 1 } },
+      pairCreatedAt: createdSeconds,
+    };
+    const fetchImpl = vi.fn(async () => {
+      return new Response(JSON.stringify([pair]), { status: 200 });
+    });
+    const { ethereumTopPairs, ethereumTopTokens } = await import(
+      "../src/tools/analytics/ethereumRankings.js"
+    );
+    const opts = { fetchImpl: fetchImpl as unknown as typeof fetch, skipSpacing: true };
+    const ranked = await ethereumTopPairs({ httpTimeoutMs: 1000 }, { limit: 5 }, opts);
+    const row = ranked.pairs[0];
+    expect(row?.volume_usd_h6).toBe(20);
+    expect(row?.volume_usd_h1).toBe(3);
+    expect(row?.price_change_h24).toBe(4.5);
+    expect(row?.txns_h1).toEqual({ buys: 1, sells: null });
+    expect(row).not.toHaveProperty("txns_h6");
+    expect(row?.pair_created_at).toBe(createdSeconds * 1000);
+    expect(row?.age_days).toBeGreaterThan(9);
+    expect(row?.age_days).toBeLessThan(11);
+    const tokens = await ethereumTopTokens({ httpTimeoutMs: 1000 }, { limit: 5 }, opts);
+    expect(tokens.tokens[0]?.best_pair_price_change_h24).toBe(4.5);
+    expect(tokens.note).toMatch(/not a weighted average/);
+    expect(ranked.signing).toBe(false);
+  });
 });
 
 describe("ethereum scam alerts", () => {

@@ -123,6 +123,31 @@ async function readErc20String(
   }
 }
 
+async function readErc20TotalSupply(
+  client: PublicClient,
+  address: `0x${string}`,
+): Promise<bigint | undefined> {
+  try {
+    const value = await client.readContract({
+      address,
+      abi: erc20Abi,
+      functionName: "totalSupply",
+    });
+    return typeof value === "bigint" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function explorerTotalSupply(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const row = value as Record<string, unknown>;
+  const raw = row.totalSupply ?? row.total_supply;
+  if (typeof raw === "bigint" && raw >= 0n) return raw.toString();
+  if (typeof raw === "string" && /^\d+$/.test(raw)) return raw;
+  return undefined;
+}
+
 async function readErc20Decimals(
   client: PublicClient,
   address: `0x${string}`,
@@ -430,25 +455,33 @@ export async function ethGetTokenInfo(config: AppConfig, address: string) {
   let name: string | undefined;
   let symbol: string | undefined;
   let decimals: number | undefined;
+  let rpcSupply: bigint | undefined;
   let rpcError: string | undefined;
   try {
     const client = await ethClient(config);
-    [name, symbol, decimals] = await Promise.all([
+    [name, symbol, decimals, rpcSupply] = await Promise.all([
       readErc20String(client, addr, "name"),
       readErc20String(client, addr, "symbol"),
       readErc20Decimals(client, addr),
+      readErc20TotalSupply(client, addr),
     ]);
   } catch (err) {
     rpcError = err instanceof Error ? err.message : String(err);
   }
 
   let explorerMeta: ReturnType<typeof explorerTokenFields> = {};
+  let explorerSupply: string | undefined;
   let explorerError: string | undefined;
   try {
-    explorerMeta = explorerTokenFields(await getTokenInfo(config, addr, read));
+    const explorerBody = await getTokenInfo(config, addr, read);
+    explorerMeta = explorerTokenFields(explorerBody);
+    explorerSupply = explorerTotalSupply(explorerBody);
   } catch (err) {
     explorerError = err instanceof Error ? err.message : String(err);
   }
+  const decimalsKnown = decimals !== undefined;
+  const totalSupplyRaw =
+    rpcSupply !== undefined ? rpcSupply.toString() : (explorerSupply ?? null);
 
   const pair = ethereumPairByAddress(addr);
   name = name ?? explorerMeta.name ?? pair?.asset;
@@ -469,6 +502,13 @@ export async function ethGetTokenInfo(config: AppConfig, address: string) {
     name: name ?? "Unknown",
     symbol: symbol ?? "UNKNOWN",
     decimals: decimals ?? 18,
+    total_supply_raw: totalSupplyRaw,
+    total_supply_formatted:
+      totalSupplyRaw !== null && decimalsKnown
+        ? formatUnits(BigInt(totalSupplyRaw), decimals as number)
+        : null,
+    total_supply_source:
+      rpcSupply !== undefined ? "rpc" : explorerSupply !== undefined ? "explorer" : null,
     chainId: ETHEREUM_CHAIN_ID,
     source: rpcError ? "ethereum_explorer" : "ethereum_rpc",
     pulsechain_subgraph: false,
