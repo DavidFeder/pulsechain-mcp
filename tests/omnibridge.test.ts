@@ -54,7 +54,15 @@ const SEL = {
   confirmations: "0x3f0a9f65",
   maxGas: "0xe5789d03",
   signatures: "0x8d068043",
+  requestGas: "0xbe3b625b",
+  feeManager: "0xdbe03a8b",
+  gasPrice: "0xfe173b97",
+  message: "0x490a32c6",
+  failedSender: "0x4a610b04",
 } as const;
+
+const STORED_MESSAGE =
+  "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000010100000000000000000000000000000000000000000000000000000000000000";
 
 type MapMode = "catalog" | "disagree" | "zero";
 
@@ -103,6 +111,11 @@ function callResult(to: string, data: string, mode: MapMode): string {
   if (sel === SEL.confirmations) return word("c");
   if (sel === SEL.maxGas) return word("7a120");
   if (sel === SEL.signatures) return word("1");
+  if (sel === SEL.requestGas) return word("30d40");
+  if (sel === SEL.feeManager) return word(OWNER);
+  if (sel === SEL.gasPrice) return word("3b9aca00");
+  if (sel === SEL.message) return STORED_MESSAGE;
+  if (sel === SEL.failedSender) return word(ZERO);
   if (sel === SEL.foreign) {
     if (mode === "zero") return word(ZERO);
     if (arg === BRIDGED_WETH_ADDRESS.toLowerCase()) return word(FORK_WETH_ADDRESS);
@@ -225,7 +238,11 @@ describe("omnibridge research tools", () => {
     expect(token?.amb?.requiredBlockConfirmations).toBe("12");
     expect(token?.amb?.maxGasPerTx).toBe("500000");
     expect(token?.amb?.requiredSignatures).toBe("1");
+    expect(token?.amb?.gasPrice).toBe("1000000000");
+    expect(token?.requestGasLimit).toBe("200000");
+    expect(token?.feeManager).toBe(OWNER);
     expect(token?.amb?.note).toMatch(/Not a relay/);
+    expect(info.messages).toBeNull();
     const pls = pulse.find((row) => row.role === "pulsechain_pls");
     expect(pls?.kindNote).toMatch(/not an e\*/);
     const eth = info.mediators.filter((row) => row.chain === "ethereum");
@@ -304,6 +321,8 @@ describe("omnibridge research tools", () => {
     expect(weth.limits?.checkedAmount).toBeNull();
     expect(weth.limits?.withinLimit).toBeNull();
     expect(weth.limits?.withinExecutionLimit).toBeNull();
+    expect(weth.limits?.dailyRemaining).toBe("990");
+    expect(weth.limits?.executionRemaining).toBe("1980");
     const limited = await bridgedTokenLookup(cfg, BRIDGED_WETH_ADDRESS, "1000");
     expect(limited.limits?.checkedAmount).toBe("1000");
     expect(limited.limits?.withinLimit).toBe(true);
@@ -379,6 +398,21 @@ describe("omnibridge research tools", () => {
     expect(miss.identity.ethereumOriginal).toBeNull();
   });
 
+  it("views an AMB message id without relaying it", async () => {
+    installFetch({ mode: "catalog", ethereum: "forbidden" });
+    const messageId = `0x${"ab".repeat(32)}`;
+    const info = await omnibridgeInfo(loadConfig({}), messageId);
+    const pulse = info.messages?.filter((row) => row.chain === "pulsechain") ?? [];
+    const eth = info.messages?.filter((row) => row.chain === "ethereum") ?? [];
+    expect(pulse).toHaveLength(2);
+    expect(pulse.every((row) => row.status === "stored")).toBe(true);
+    expect(pulse.every((row) => row.messageId === messageId)).toBe(true);
+    expect(eth.every((row) => row.status === "unavailable")).toBe(true);
+    expect(info.relay).toBe(false);
+    expect(info.signing).toBe(false);
+    await expect(omnibridgeInfo(loadConfig({}), "0x1234")).rejects.toThrow(/messageId/);
+  });
+
   it("registers both tools as research reads and leaves wallet tools unsigned", () => {
     const schemas = new Map<string, z.ZodObject<z.ZodRawShape>>();
     const server = {
@@ -399,7 +433,9 @@ describe("omnibridge research tools", () => {
       expect(tool?.description).toMatch(/does not relay/i);
       expect(tool?.description).toMatch(/sign/i);
     }
-    expect(Object.keys(schemas.get("omnibridge_info")?.shape ?? {})).toEqual([]);
+    expect(Object.keys(schemas.get("omnibridge_info")?.shape ?? {})).toEqual([
+      "messageId",
+    ]);
     expect(Object.keys(schemas.get("bridged_token_lookup")?.shape ?? {})).toEqual([
       "address",
       "amount",

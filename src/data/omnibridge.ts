@@ -76,6 +76,11 @@ const MEDIATOR_ABI = parseAbi([
   "function requiredBlockConfirmations() view returns (uint256)",
   "function maxGasPerTx() view returns (uint256)",
   "function requiredSignatures() view returns (uint256)",
+  "function requestGasLimit() view returns (uint256)",
+  "function feeManagerContract() view returns (address)",
+  "function gasPrice() view returns (uint256)",
+  "function message(bytes32) view returns (bytes)",
+  "function failedMessageSender(bytes32) view returns (address)",
 ]);
 
 export const OMNIBRIDGE_MEDIATORS = [
@@ -204,8 +209,11 @@ export interface MediatorStatus {
     requiredBlockConfirmations: string | null;
     maxGasPerTx: string | null;
     requiredSignatures: string | null;
+    gasPrice: string | null;
     note: string;
   };
+  requestGasLimit?: string | null;
+  feeManager?: Address | null;
 }
 
 function shortError(err: unknown): string {
@@ -308,6 +316,12 @@ async function readMediator(
   }
   const live = Boolean(implementation || otherSide || bridge || initialized !== undefined);
   const amb = live && bridge ? await readAmb(client, bridge) : undefined;
+  const requestGasLimit = live
+    ? (await tryView<bigint>(client, address, "requestGasLimit"))?.toString() ?? null
+    : undefined;
+  const feeManager = live
+    ? nonZero(await tryView<Address>(client, address, "feeManagerContract"))
+    : undefined;
   const proxy = Boolean(implementation) || eip1967Proxy === true;
   let proxyKind = "not detected";
   if (eip1967Proxy) proxyKind = "eip1967";
@@ -337,6 +351,8 @@ async function readMediator(
       ? "Native PLS mediator. PLS is not an e* ERC-20. This read does not relay."
       : "Token mediator. A bridged e* asset uses a different PulseChain address from the same-address state-fork copy. pHEX is the preferred HEX exception.",
     amb,
+    requestGasLimit,
+    feeManager,
   };
 }
 
@@ -348,12 +364,52 @@ async function readAmb(client: PublicClient, bridge: Address) {
   );
   const maxGas = await tryView<bigint>(client, bridge, "maxGasPerTx");
   const signatures = await tryView<bigint>(client, bridge, "requiredSignatures");
+  const gasPrice = await tryView<bigint>(client, bridge, "gasPrice");
   return {
     address: bridge,
     requiredBlockConfirmations: confirmations?.toString() ?? null,
     maxGasPerTx: maxGas?.toString() ?? null,
     requiredSignatures: signatures?.toString() ?? null,
+    gasPrice: gasPrice?.toString() ?? null,
     note: "Public AMB views on the mediator bridgeContract. Not a relay and not a transaction.",
+  };
+}
+
+export interface BridgeMessageStatus {
+  chain: "ethereum" | "pulsechain";
+  chainId: number;
+  bridge: Address;
+  messageId: Hex;
+  status: "stored" | "failed" | "not_stored" | "unavailable";
+  failedSender: Address | null;
+  note: string;
+}
+
+async function readMessageStatus(
+  client: PublicClient,
+  spec: MediatorSpec,
+  bridge: Address,
+  messageId: Hex,
+): Promise<BridgeMessageStatus> {
+  const stored = await tryView<Hex>(client, bridge, "message", [messageId]);
+  const failedSender = nonZero(
+    await tryView<Address>(client, bridge, "failedMessageSender", [messageId]),
+  );
+  const hasStored = Boolean(stored && stored !== "0x" && stored.length > 2);
+  const status = failedSender ? "failed" : hasStored ? "stored" : "not_stored";
+  return {
+    chain: spec.chain,
+    chainId: spec.chainId,
+    bridge,
+    messageId,
+    status,
+    failedSender,
+    note:
+      status === "failed"
+        ? "AMB records this id as a failed message. This read does not relay or retry it."
+        : status === "stored"
+          ? "AMB still stores this message. This read does not execute or relay it."
+          : "AMB does not currently store this id. It may have been executed already, or it was never submitted. This is not a relay.",
   };
 }
 
@@ -376,7 +432,24 @@ function staticMediator(
   };
 }
 
-export async function omnibridgeInfo(config: AppConfig) {
+function parseMessageId(value: string | undefined): Hex | undefined {
+  if (value === undefined) return undefined;
+  if (!/^0x[a-fA-F0-9]{64}$/.test(value)) {
+    throw new AppError(
+      "messageId must be a 0x-prefixed 32-byte hex id. It is a view of stored AMB state and is not relayed.",
+      "VALIDATION_ERROR",
+    );
+  }
+  return value as Hex;
+}
+
+function remaining(limit: bigint | undefined, used: bigint | undefined): string | null {
+  if (limit === undefined || used === undefined) return null;
+  return (used > limit ? 0n : limit - used).toString();
+}
+
+export async function omnibridgeInfo(config: AppConfig, messageId?: string) {
+  const parsedMessageId = parseMessageId(messageId);
   const pulseClient = getPublicClient(config);
   const byRole = new Map<MediatorSpec["role"], MediatorStatus>();
   for (const spec of OMNIBRIDGE_MEDIATORS) {
@@ -407,6 +480,9 @@ export async function omnibridgeInfo(config: AppConfig) {
     if (!row) throw new Error(`missing mediator status for ${spec.role}`);
     return row;
   });
+  const messages = parsedMessageId
+    ? await readMessages(config, mediators, parsedMessageId)
+    : null;
   return {
     researchOnly: true as const,
     signing: false as const,
@@ -424,7 +500,58 @@ export async function omnibridgeInfo(config: AppConfig) {
     assetDistinction: SAME_ADDRESS_DISTINCTION,
     knownPairs: knownBridgePairs(),
     mediators,
+    messages,
   };
+}
+
+async function readMessages(
+  config: AppConfig,
+  mediators: MediatorStatus[],
+  messageId: Hex,
+): Promise<BridgeMessageStatus[]> {
+  const rows: BridgeMessageStatus[] = [];
+  const pulseClient = getPublicClient(config);
+  let ethClient: PublicClient | undefined;
+  if (config.ethereumConfigured) {
+    try {
+      ethClient = await getVerifiedEthereumClient(config);
+    } catch (err) {
+      ethClient = undefined;
+      rows.push({
+        chain: "ethereum",
+        chainId: 1,
+        bridge: zeroAddress,
+        messageId,
+        status: "unavailable",
+        failedSender: null,
+        note: shortError(err),
+      });
+    }
+  }
+  for (const mediator of mediators) {
+    if (!mediator.bridgeContract) {
+      if (mediator.chain === "ethereum" && !config.ethereumConfigured) {
+        rows.push({
+          chain: "ethereum",
+          chainId: 1,
+          bridge: mediator.address,
+          messageId,
+          status: "unavailable",
+          failedSender: null,
+          note: ETHEREUM_RPC_NOT_CONFIGURED,
+        });
+      }
+      continue;
+    }
+    const client = mediator.chain === "ethereum" ? ethClient : pulseClient;
+    if (!client) continue;
+    const spec = OMNIBRIDGE_MEDIATORS.find((row) => row.role === mediator.role);
+    if (!spec) continue;
+    rows.push(
+      await readMessageStatus(client, spec, mediator.bridgeContract, messageId),
+    );
+  }
+  return rows;
 }
 
 function bridgeIdentity(input: {
@@ -567,7 +694,9 @@ async function readLimits(
     checkedAmount: amount?.toString() ?? null,
     withinLimit: within ?? null,
     withinExecutionLimit: withinExecution ?? null,
-    note: "Contract views on the PulseChain token mediator. Not a fee quote, relay, or transaction.",
+    dailyRemaining: remaining(daily, spent),
+    executionRemaining: remaining(execution, executed),
+    note: "Contract views on the PulseChain token mediator. Remaining amounts are limit minus spent or executed for the current mediator day. Not a fee quote, relay, or transaction.",
   };
 }
 

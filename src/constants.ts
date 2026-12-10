@@ -152,7 +152,7 @@ export const DEFAULT_TESTNET_PULSEX_SUBGRAPH_V2 =
 export const DEFAULT_LOG_LEVEL = "info" as const;
 
 export const SERVER_NAME = "pulsechain-mcp";
-export const SERVER_VERSION = "1.2.2";
+export const SERVER_VERSION = "1.2.3";
 
 /**
  * Cap on array elements plus object members in one `tools/call` arguments
@@ -503,9 +503,9 @@ export const RO_RESEARCH_GUIDANCE = {
     ranking:
       "get_top_tokens / get_top_pairs include origin labels + liquidity demotion. Raw pulsex_top_* also label catalogued sides but skip free-tier demotion.",
     ethereum:
-      "chain=ethereum on get_balance, get_portfolio, get_wallet_balances, get_token_balance, get_token_allowance, get_token_info, read_contract, get_block, get_transaction, history, transfers, gas, estimate_gas, blockscout_token_overview, blockscout_contract_abi, blockscout_address_activity, blockscout_event_logs, hex_global_state, hex_stakes_for_address, check_address_risk, get_deployer_reputation, get_funding_tree, and get_holder_rank. get_token_info crossChain=true compares the same address with no RPC (state-fork, bridged e*, pHEX exception). Research only. No signing. ETHEREUM_* is optional. Omit chain and the PulseChain call is unchanged.",
+      "chain=ethereum on get_balance, get_portfolio, get_wallet_balances, get_token_balance, get_token_allowance, get_token_info, read_contract, get_block, get_transaction, history, transfers, gas, estimate_gas, blockscout_token_overview, blockscout_contract_abi, blockscout_address_activity, blockscout_event_logs, hex_global_state, hex_stakes_for_address, check_address_risk, get_deployer_reputation, get_funding_tree, get_holder_rank, get_token_safety, and get_holder_leagues. get_token_info crossChain=true compares the same address with no RPC (state-fork, bridged e*, pHEX exception). Research only. No signing. ETHEREUM_* is optional. Omit chain and the PulseChain call is unchanged.",
     bridge:
-      "omnibridge_info lists https://bridge.pulsechain.com mediators, curated bridged-versus-state-fork pairs, and public AMB views (confirmations, max gas, signatures). bridged_token_lookup returns both addresses, the label bridged via OmniBridge, identity notes (state-fork copy vs e*, pHEX exception), decimal shift, and optional withinLimit for an amount. Research only. No relay or signing. PulseChain RPC is enough. If Ethereum RPC is not configured, the payload says so.",
+      "omnibridge_info lists https://bridge.pulsechain.com mediators, curated bridged-versus-state-fork pairs, public AMB views (confirmations, max gas, signatures, gas price), request gas limit, fee manager, and an optional messageId status view. bridged_token_lookup returns both addresses, the label bridged via OmniBridge, identity notes (state-fork copy vs e*, pHEX exception), decimal shift, remaining daily headroom, and optional withinLimit for an amount. Research only. No relay or signing. PulseChain RPC is enough. If Ethereum RPC is not configured, the payload says so.",
   },
   knownMajorPairsNote:
     "Curated major pairs are address follow-ups for dexscreener_pair only — re-verified live; never invented as search rows. Top subgraph pool by reserve may differ from the curated major.",
