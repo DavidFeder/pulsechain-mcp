@@ -1,3 +1,13 @@
+# Release notes — pulsechain-mcp 1.2.7
+
+## What shipped (1.2.7)
+
+- `chain=ethereum` on `get_top_tokens`, `get_top_pairs`, and `get_honeypots`. Those reads use public DexScreener pools that include Ethereum WETH (`0xC02a…`). On PulseChain that same address is the state-fork copy, not bridged WETH. The list is not every Ethereum pair and not PulseX. A missing volume, liquidity, or transaction count is left out rather than scored as zero. The honeypot screen is a heuristic only. It does not scan ABIs and it does not confirm a honeypot. Omit `chain` and the PulseX subgraph calls are the same as 1.2.6.
+- `chain=ethereum` on `defillama_pulsechain_tvl` and `defillama_pulsechain_protocols`. Both use the exact DefiLlama chain name Ethereum. Protocols without a finite Ethereum TVL are omitted. The tool names stay. Omit `chain` and the PulseChain payloads are unchanged.
+- DexScreener tools accept `chain=ethereum`. Omit `chain` and they stay on PulseChain, including an explicit `chainId`. A `chain` value that disagrees with `chainId` is rejected.
+- `omnibridge_info` adds `feeManagerMode` from the public fee-manager view. An optional `messageId` also reports `messageHash` and `storedByteLength`. `bridged_token_lookup` adds `maxAvailablePerTx` and a public `getFee` view for the Ethereum original (`homeToForeign` and `foreignToHome`). Those figures are not a fee that was collected, and they are not a relay. pHEX and the bridged e* versus same-address state-fork distinction are unchanged.
+- No new tool names. No signing, relay, or transaction construction. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.6
 
 ## What shipped (1.2.6)

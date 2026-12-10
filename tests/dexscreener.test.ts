@@ -3,6 +3,13 @@
  * and fail-soft HTTP boundary (mocked fetch only).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AppError } from "../src/utils/errors.js";
+import { resetToolRegistry } from "../src/tools/define.js";
+import {
+  dexScreenerChainArgsSchema,
+  registerDexScreenerTools,
+  resolveDexScreenerChainId,
+} from "../src/tools/analytics/dexscreener.js";
 import {
   BRIDGED_DAI_ADDRESS,
   EHEX_ADDRESS,
@@ -83,6 +90,7 @@ const SAMPLE_DAI_PAIR = {
 
 afterEach(() => {
   resetDexScreenerSpacing();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -915,5 +923,146 @@ describe("high-level search / pair / token pairs (shipped)", () => {
         "bridged",
       );
     }
+  });
+});
+
+describe("DexScreener chain selector", () => {
+  const cfg = { httpTimeoutMs: 5_000 };
+
+  afterEach(() => {
+    resetToolRegistry();
+  });
+
+  it("keeps an omitted chain on pulsechain and still honors chainId", () => {
+    expect(resolveDexScreenerChainId(dexScreenerChainArgsSchema.parse({}))).toBe(
+      "pulsechain",
+    );
+    expect(
+      resolveDexScreenerChainId(
+        dexScreenerChainArgsSchema.parse({ chain: "pulsechain" }),
+      ),
+    ).toBe("pulsechain");
+    expect(
+      resolveDexScreenerChainId(
+        dexScreenerChainArgsSchema.parse({ chainId: "Base" }),
+      ),
+    ).toBe("Base");
+    expect(dexScreenerChainArgsSchema.parse({ chainId: "Base" })).not.toHaveProperty(
+      "chain",
+    );
+  });
+
+  it("selects ethereum when chain is ethereum and chainId is omitted or ethereum", () => {
+    expect(
+      resolveDexScreenerChainId(
+        dexScreenerChainArgsSchema.parse({ chain: "ethereum" }),
+      ),
+    ).toBe("ethereum");
+    expect(
+      resolveDexScreenerChainId(
+        dexScreenerChainArgsSchema.parse({
+          chain: "ethereum",
+          chainId: "ETHEREUM",
+        }),
+      ),
+    ).toBe("ethereum");
+  });
+
+  it("throws VALIDATION_ERROR when chain and chainId disagree", () => {
+    const cases = [
+      { chain: "pulsechain" as const, chainId: "ethereum" },
+      { chain: "ethereum" as const, chainId: "pulsechain" },
+      { chain: "ethereum" as const, chainId: "Base" },
+    ];
+    for (const raw of cases) {
+      const parsed = dexScreenerChainArgsSchema.parse(raw);
+      expect(() => resolveDexScreenerChainId(parsed)).toThrow(AppError);
+      try {
+        resolveDexScreenerChainId(parsed);
+      } catch (err) {
+        expect(err).toBeInstanceOf(AppError);
+        expect((err as AppError).code).toBe("VALIDATION_ERROR");
+      }
+    }
+  });
+
+  it("tool calls use pulsechain when chain is omitted and ethereum when asked", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        urls.push(String(input));
+        return new Response(JSON.stringify({ pairs: [SAMPLE_PAIR] }), {
+          status: 200,
+        });
+      }),
+    );
+    const handlers = new Map<string, (args: Record<string, unknown>) => Promise<{
+      content: Array<{ text: string }>;
+      isError?: boolean;
+    }>>();
+    resetToolRegistry();
+    registerDexScreenerTools(
+      {
+        registerTool: (name: string, _config: unknown, cb: unknown) => {
+          handlers.set(name, cb as (args: Record<string, unknown>) => Promise<{
+            content: Array<{ text: string }>;
+            isError?: boolean;
+          }>);
+        },
+      } as never,
+      cfg as never,
+    );
+
+    const pair = SAMPLE_PAIR.pairAddress;
+    await handlers.get("dexscreener_pair")!({ pairAddress: pair });
+    expect(urls.at(-1)).toContain("/latest/dex/pairs/pulsechain/");
+
+    await handlers.get("dexscreener_pair")!({
+      pairAddress: pair,
+      chain: "pulsechain",
+    });
+    expect(urls.at(-1)).toContain("/latest/dex/pairs/pulsechain/");
+
+    await handlers.get("dexscreener_pair")!({
+      pairAddress: pair,
+      chainId: "Base",
+    });
+    expect(urls.at(-1)).toContain("/latest/dex/pairs/base/");
+
+    await handlers.get("dexscreener_token_pairs")!({
+      tokenAddress: PLSX_ADDRESS,
+      chain: "ethereum",
+    });
+    expect(urls.at(-1)).toContain(`/token-pairs/v1/ethereum/${PLSX_ADDRESS}`);
+
+    await handlers.get("dexscreener_token_pairs")!({
+      tokenAddress: PLSX_ADDRESS,
+      chain: "ethereum",
+      chainId: "Ethereum",
+    });
+    expect(urls.at(-1)).toContain(`/token-pairs/v1/ethereum/${PLSX_ADDRESS}`);
+
+    const conflict = await handlers.get("dexscreener_search")!({
+      query: "WETH",
+      chain: "ethereum",
+      chainId: "pulsechain",
+    });
+    expect(conflict.isError).toBe(true);
+    const body = JSON.parse(conflict.content[0]!.text) as {
+      ok: boolean;
+      code?: string;
+    };
+    expect(body.ok).toBe(false);
+    expect(body.code).toBe("VALIDATION_ERROR");
+    expect(urls.some((url) => url.includes("/latest/dex/search"))).toBe(false);
+
+    const described = (await import("../src/tools/define.js")).getRegisteredTools();
+    expect(
+      described.find((tool) => tool.name === "dexscreener_search")?.description,
+    ).toMatch(/research-only/i);
+    expect(
+      described.find((tool) => tool.name === "dexscreener_pair")?.description,
+    ).toMatch(/Omit chain/);
   });
 });

@@ -238,6 +238,35 @@ export function normalizePulseChainTvl(
   };
 }
 
+export interface EthereumChainTvlSummary {
+  chain: "ethereum";
+  chainId: 1;
+  name: string;
+  tvl: number | null;
+  note: string;
+}
+
+const ETHEREUM_CHAIN_TVL_NOTE =
+  "DefiLlama Ethereum chain TVL, not PulseChain. Advisory third-party estimate.";
+
+/**
+ * Exact-name Ethereum row from /v2/chains.
+ * EthereumClassic and EthereumPoW do not match. Pure.
+ */
+export function normalizeEthereumChainTvl(
+  body: unknown,
+): EthereumChainTvlSummary | null {
+  const rec = findNamedChainRow(body, DEFILLAMA_ETHEREUM_CHAIN);
+  if (!rec) return null;
+  return {
+    chain: "ethereum",
+    chainId: 1,
+    name: strOrNull(rec.name) ?? DEFILLAMA_ETHEREUM_CHAIN,
+    tvl: numOrNull(rec.tvl),
+    note: ETHEREUM_CHAIN_TVL_NOTE,
+  };
+}
+
 /**
  * Filter + rank protocols with Pulse exposure.
  * Pure. Sorts by pulseTvl desc.
@@ -291,6 +320,95 @@ export function normalizePulseChainProtocols(
       "DefiLlama protocol TVLs are third-party estimates (advisory). " +
       "Pulse chain key is typically \"Pulse\" (not \"PulseChain\"). " +
       "DEX category filter helps surface DEX-oriented rows; not exhaustive market data.",
+  };
+}
+
+export interface EthereumProtocolSummary {
+  name: string;
+  slug: string;
+  category?: string | null;
+  /** TVL under chainTvls["Ethereum"] only. Never the Pulse figure. */
+  ethereumTvl: number;
+  totalTvl: number | null;
+  url?: string | null;
+  twitter?: string | null;
+}
+
+export interface EthereumProtocolsPayload {
+  chain: "ethereum";
+  chainId: 1;
+  chainFilter: typeof DEFILLAMA_ETHEREUM_CHAIN;
+  protocolCount: number;
+  protocols: EthereumProtocolSummary[];
+  asOf: string;
+  note: string;
+}
+
+/** Finite number at the exact chainTvls key "Ethereum". Missing is null, not zero. */
+function extractExactEthereumTvl(chainTvls: unknown): number | null {
+  const rec = asRecord(chainTvls);
+  if (!rec || !Object.prototype.hasOwnProperty.call(rec, DEFILLAMA_ETHEREUM_CHAIN)) {
+    return null;
+  }
+  return numOrNull(rec[DEFILLAMA_ETHEREUM_CHAIN]);
+}
+
+/**
+ * Protocols with a finite Ethereum TVL.
+ * Exact chain name "Ethereum" or exact chainTvls key "Ethereum".
+ * Rows without a finite Ethereum TVL are omitted, not scored as zero.
+ * Pure. Sorts by ethereumTvl desc.
+ */
+export function normalizeEthereumProtocols(
+  body: unknown,
+  options: { limit?: number; category?: string } = {},
+  asOf: string = new Date().toISOString(),
+): EthereumProtocolsPayload {
+  const limit = Math.min(Math.max(options.limit ?? 20, 1), 100);
+  const catFilter = options.category?.trim().toLowerCase();
+  const out: EthereumProtocolSummary[] = [];
+
+  if (Array.isArray(body)) {
+    for (const item of body) {
+      const rec = asRecord(item);
+      if (!rec) continue;
+      const chains = Array.isArray(rec.chains)
+        ? rec.chains.filter((c): c is string => typeof c === "string")
+        : [];
+      const listedOnEthereum = chains.includes(DEFILLAMA_ETHEREUM_CHAIN);
+      const ethereumTvl = extractExactEthereumTvl(rec.chainTvls);
+      if (!listedOnEthereum && ethereumTvl == null) continue;
+      if (ethereumTvl == null) continue;
+
+      const category = strOrNull(rec.category);
+      if (catFilter && (category ?? "").toLowerCase() !== catFilter) continue;
+
+      out.push({
+        name: strOrNull(rec.name) ?? "unknown",
+        slug: strOrNull(rec.slug) ?? "",
+        category,
+        ethereumTvl,
+        totalTvl: numOrNull(rec.tvl),
+        url: strOrNull(rec.url),
+        twitter: strOrNull(rec.twitter),
+      });
+    }
+  }
+
+  out.sort((a, b) => b.ethereumTvl - a.ethereumTvl);
+  const sliced = out.slice(0, limit);
+
+  return {
+    chain: "ethereum",
+    chainId: 1,
+    chainFilter: DEFILLAMA_ETHEREUM_CHAIN,
+    protocolCount: sliced.length,
+    protocols: sliced,
+    asOf,
+    note:
+      "DefiLlama protocols with Ethereum TVL, not PulseX tokens. " +
+      "The tool name defillama_pulsechain_protocols is historical. " +
+      "Figures are third-party estimates (advisory).",
   };
 }
 
@@ -401,6 +519,45 @@ export async function getPulseChainProtocols(
     return softFail(res.reason, { status: res.status, path: "/protocols" });
   }
   const data = normalizePulseChainProtocols(res.body, {
+    limit: options.limit,
+    category: options.category,
+  });
+  return { ok: true, source: "defillama", advisory: true, data };
+}
+
+export async function getEthereumChainTvl(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  options: DefiLlamaFetchOptions = {},
+): Promise<DefiLlamaResult<EthereumChainTvlSummary>> {
+  const url = buildDefiLlamaChainsUrl();
+  const res = await defillamaGetJson(url, config, options);
+  if (!res.ok) {
+    return softFail(res.reason, { status: res.status, path: "/v2/chains" });
+  }
+  const data = normalizeEthereumChainTvl(res.body);
+  if (!data) {
+    return softFail("Ethereum row not found in DefiLlama /v2/chains", {
+      path: "/v2/chains",
+    });
+  }
+  return { ok: true, source: "defillama", advisory: true, data };
+}
+
+export async function getEthereumProtocols(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  options: {
+    limit?: number;
+    category?: string;
+    fetchImpl?: DexFetch;
+    timeoutMs?: number;
+  } = {},
+): Promise<DefiLlamaResult<EthereumProtocolsPayload>> {
+  const url = buildDefiLlamaProtocolsUrl();
+  const res = await defillamaGetJson(url, config, options);
+  if (!res.ok) {
+    return softFail(res.reason, { status: res.status, path: "/protocols" });
+  }
+  const data = normalizeEthereumProtocols(res.body, {
     limit: options.limit,
     category: options.category,
   });

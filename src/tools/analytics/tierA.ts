@@ -13,6 +13,8 @@ import {
   getTokenOverviewSoft,
 } from "../../data/explorer.js";
 import {
+  getEthereumChainTvl,
+  getEthereumProtocols,
   getPulseChainProtocols,
   getPulseChainTvl,
 } from "../../data/defillama.js";
@@ -240,10 +242,18 @@ export function registerTierATools(
     name: "defillama_pulsechain_tvl",
     description:
       "DefiLlama high-level PulseChain chain TVL snapshot (keyless api.llama.fi). " +
-      "Advisory third-party estimate; source=defillama. Fail-soft on upstream issues.",
+      "Advisory third-party estimate; source=defillama. Fail-soft on upstream issues. " +
+      "Optional chain=ethereum reads the exact DefiLlama chain name Ethereum " +
+      "(not EthereumClassic or EthereumPoW; research-only, no signing). " +
+      "Omit chain for the PulseChain snapshot. The tool name is historical.",
     category: "analytics",
-    inputSchema: {},
-    handler: async (_args, cfg) => {
+    inputSchema: {
+      chain: researchChainField,
+    },
+    handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await getEthereumChainTvl(cfg));
+      }
       const result = await getPulseChainTvl(cfg);
       return ok(result);
     },
@@ -254,7 +264,10 @@ export function registerTierATools(
     name: "defillama_pulsechain_protocols",
     description:
       "Top DefiLlama protocols with PulseChain exposure (chain key usually \"Pulse\"). " +
-      "Optional category filter (e.g. Dexs). Advisory; source=defillama; fail-soft.",
+      "Optional category filter (e.g. Dexs). Advisory; source=defillama; fail-soft. " +
+      "Optional chain=ethereum ranks protocols by DefiLlama Ethereum TVL " +
+      "(exact name Ethereum; research-only, no signing, not PulseX tokens). " +
+      "Omit chain for the Pulse list. The tool name is historical.",
     category: "analytics",
     inputSchema: {
       limit: z
@@ -270,12 +283,15 @@ export function registerTierATools(
         .max(64)
         .optional()
         .describe('Optional category filter, e.g. "Dexs", "Lending", "CDP"'),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
-      const result = await getPulseChainProtocols(cfg, {
-        limit: (args.limit as number | undefined) ?? 20,
-        category: args.category as string | undefined,
-      });
+      const limit = (args.limit as number | undefined) ?? 20;
+      const category = args.category as string | undefined;
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await getEthereumProtocols(cfg, { limit, category }));
+      }
+      const result = await getPulseChainProtocols(cfg, { limit, category });
       return ok(result);
     },
   });

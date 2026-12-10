@@ -686,4 +686,397 @@ describe("analytics tools parse mocked GraphQL", () => {
       /not usd|pair-relative/i,
     );
   });
+
+  it("get_top_pairs chain=pulsechain stays on the PulseX subgraph", async () => {
+    const { HEX_ADDRESS, WPLS_ADDRESS } = await import("../src/constants.js");
+    stubGraphQl(() => ({
+      data: {
+        pairs: [
+          {
+            id: "0xpairhex",
+            reserveUSD: "1000000",
+            volumeUSD: "500000",
+            totalTransactions: "100",
+            reserve0: "1",
+            reserve1: "2",
+            token0Price: "0.5",
+            token1Price: "2",
+            token0: { id: HEX_ADDRESS, symbol: "HEX" },
+            token1: { id: WPLS_ADDRESS, symbol: "WPLS" },
+          },
+        ],
+      },
+    }));
+
+    const { handlers, server } = captureToolHandlers();
+    const { registerFreeTierAnalyticsTools } = await import(
+      "../src/tools/analytics/freeTier.js"
+    );
+    const { resetToolRegistry } = await import("../src/tools/define.js");
+    resetToolRegistry();
+    registerFreeTierAnalyticsTools(server as never, baseConfig);
+
+    const res = await handlers.get("get_top_pairs")!({
+      sort_by: "volume",
+      limit: 10,
+      version: "v2",
+      chain: "pulsechain",
+    });
+    const body = parseToolJson(res);
+    expect(body.ok).toBe(true);
+    expect(body.data?.source).toBe("PulseX subgraph");
+    expect(body.data?.chain).toBeUndefined();
+    const pairs = body.data?.pairs as Array<Record<string, unknown>>;
+    expect(pairs[0]?.token0_display_symbol).toMatch(/pHEX|HEX/i);
+  });
+});
+
+describe("ethereum WETH rankings", () => {
+  const cfg = { httpTimeoutMs: 5_000 };
+
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  function wethPair(
+    pairAddress: string,
+    token: { address: string; symbol: string; name: string },
+    fields: Record<string, unknown> = {},
+  ) {
+    return {
+      chainId: "ethereum",
+      dexId: "uniswap",
+      url: `https://dexscreener.com/ethereum/${pairAddress}`,
+      pairAddress,
+      baseToken: token,
+      quoteToken: {
+        address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        name: "Wrapped Ether",
+        symbol: "WETH",
+      },
+      ...fields,
+    };
+  }
+
+  it("omits a missing DexScreener metric instead of scoring it as zero", async () => {
+    const {
+      FORK_WETH_ADDRESS,
+      HEX_ADDRESS,
+      FORK_DAI_ADDRESS,
+      FORK_USDT_ADDRESS,
+      PWBTC_ADDRESS,
+      USDC_FROM_ETH_ADDRESS,
+    } = await import("../src/constants.js");
+    const { ETHEREUM_USDC_ADDRESS } = await import("../src/data/researchChain.js");
+    const { resetDexScreenerSpacing } = await import("../src/data/dexscreener.js");
+    resetDexScreenerSpacing();
+
+    const withVolume = wethPair(
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      {
+        address: "0x1111111111111111111111111111111111111111",
+        symbol: "FOO",
+        name: "Foo",
+      },
+      {
+        priceUsd: "1.25",
+        volume: { h24: 50 },
+        liquidity: { usd: 4000 },
+        txns: { h24: { buys: 1, sells: 2 } },
+      },
+    );
+    const missingVolume = wethPair(
+      "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      {
+        address: "0x2222222222222222222222222222222222222222",
+        symbol: "BAR",
+        name: "Bar",
+      },
+      {
+        priceUsd: null,
+        liquidity: { usd: 9_000 },
+        txns: { h24: { buys: 4 } },
+      },
+    );
+    const secondFoo = wethPair(
+      "0xcccccccccccccccccccccccccccccccccccccccc",
+      {
+        address: "0x1111111111111111111111111111111111111111",
+        symbol: "FOO",
+        name: "Foo",
+      },
+      { volume: { h24: 25 }, liquidity: { usd: 100 } },
+    );
+    const dust = wethPair(
+      "0xdddddddddddddddddddddddddddddddddddddddd",
+      {
+        address: "0x3333333333333333333333333333333333333333",
+        symbol: "DUST",
+        name: "Dust",
+      },
+      { volume: { h24: 20_000 }, liquidity: { usd: 500 }, priceUsd: "0.1" },
+    );
+    const tiny = wethPair(
+      "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      {
+        address: "0x4444444444444444444444444444444444444444",
+        symbol: "TINY",
+        name: "Tiny",
+      },
+      { volume: { h24: 0 }, liquidity: { usd: 50 } },
+    );
+    const quiet = wethPair(
+      "0xffffffffffffffffffffffffffffffffffffffff",
+      {
+        address: "0x5555555555555555555555555555555555555555",
+        symbol: "QUIET",
+        name: "Quiet",
+      },
+      { volume: { h24: 100 }, liquidity: { usd: 500 } },
+    );
+    const boundary = wethPair(
+      "0xabababababababababababababababababababab",
+      {
+        address: "0x6666666666666666666666666666666666666666",
+        symbol: "EDGE",
+        name: "Edge",
+      },
+      { volume: { h24: 10_000 }, liquidity: { usd: 1_000 } },
+    );
+    const missingLiq = wethPair(
+      "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      {
+        address: "0x7777777777777777777777777777777777777777",
+        symbol: "NOLIQ",
+        name: "No Liquidity",
+      },
+      { volume: { h24: 99_999 } },
+    );
+    const eusdc = wethPair(
+      "0x1212121212121212121212121212121212121212",
+      {
+        address: USDC_FROM_ETH_ADDRESS,
+        symbol: "USDC",
+        name: "Bridged-looking",
+      },
+      { volume: { h24: 1 }, liquidity: { usd: 10 } },
+    );
+    const originals = [
+      [HEX_ADDRESS, "HEX"],
+      [FORK_DAI_ADDRESS, "DAI"],
+      [FORK_USDT_ADDRESS, "USDT"],
+      [PWBTC_ADDRESS, "WBTC"],
+      [ETHEREUM_USDC_ADDRESS, "USDC"],
+      [FORK_WETH_ADDRESS, "WETH"],
+    ] as const;
+    const corePairs = originals.map(([address, symbol], index) =>
+      wethPair(
+        `0x${(index + 1).toString(16).padStart(40, "9")}`,
+        { address, symbol, name: symbol },
+        { volume: { h24: 50_000 }, liquidity: { usd: 10 } },
+      ),
+    );
+
+    const pairs = [
+      withVolume,
+      missingVolume,
+      secondFoo,
+      dust,
+      tiny,
+      quiet,
+      boundary,
+      missingLiq,
+      eusdc,
+      ...corePairs,
+    ];
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(String(url)).toContain("/token-pairs/v1/ethereum/");
+      expect(String(url).toLowerCase()).toContain(FORK_WETH_ADDRESS.toLowerCase());
+      expect(String(url)).not.toContain("pulsechain");
+      return new Response(JSON.stringify(pairs), { status: 200 });
+    });
+
+    const { ethereumTopPairs, ethereumTopTokens, ethereumHoneypots } =
+      await import("../src/tools/analytics/ethereumRankings.js");
+    const opts = { fetchImpl: fetchImpl as unknown as typeof fetch, skipSpacing: true };
+
+    const ranked = await ethereumTopPairs(cfg, { sort_by: "volume", limit: 20 }, opts);
+    expect(ranked.chain).toBe("ethereum");
+    expect(ranked.chainId).toBe(1);
+    expect(ranked.researchOnly).toBe(true);
+    expect(ranked.signing).toBe(false);
+    expect(ranked.source).toBe("dexscreener");
+    expect(ranked.source_error).toBeNull();
+    expect(ranked.anchor_address).toBe(FORK_WETH_ADDRESS);
+    expect(ranked.rankingKind).toBe("heuristic_directional");
+    expect(ranked.settlementGrade).toBe(false);
+    expect(ranked.note).toMatch(/Ethereum WETH/);
+    expect(ranked.note).toMatch(/not PulseX/);
+    expect(ranked.note).toMatch(/state-fork/);
+    expect(ranked.note).toMatch(/bridged WETH/);
+    const addresses = ranked.pairs.map((pair) => pair.pair_address);
+    expect(addresses).toContain(withVolume.pairAddress);
+    expect(addresses).not.toContain(missingVolume.pairAddress);
+    const foo = ranked.pairs.find((pair) => pair.pair_address === withVolume.pairAddress)!;
+    expect(foo.volume_usd_h24).toBe(50);
+    expect(foo.price_usd).toBe(1.25);
+    expect(foo).not.toHaveProperty("token0_price");
+    expect(foo).not.toHaveProperty("token1_price");
+    expect(Object.keys(foo.quote_token).sort()).toEqual(["address", "name", "symbol"]);
+    expect(JSON.stringify(ranked.pairs)).not.toMatch(/token_origin|display_symbol|"origin"/);
+    expect(JSON.stringify(ranked)).not.toMatch(/volume_usd_cumulative/);
+
+    const byLiquidity = await ethereumTopPairs(
+      cfg,
+      { sort_by: "liquidity", limit: 20 },
+      opts,
+    );
+    const liqAddresses = byLiquidity.pairs.map((pair) => pair.pair_address);
+    expect(liqAddresses).toContain(missingVolume.pairAddress);
+    expect(liqAddresses).not.toContain(missingLiq.pairAddress);
+    const noVolumeRow = byLiquidity.pairs.find(
+      (pair) => pair.pair_address === missingVolume.pairAddress,
+    )!;
+    expect(noVolumeRow.liquidity_usd).toBe(9_000);
+    expect(noVolumeRow).not.toHaveProperty("volume_usd_h24");
+    expect(noVolumeRow).not.toHaveProperty("price_usd");
+
+    const byTx = await ethereumTopPairs(cfg, { sort_by: "tx_count", limit: 20 }, opts);
+    expect(byTx.pairs.map((pair) => pair.pair_address)).not.toContain(
+      missingVolume.pairAddress,
+    );
+    expect(
+      byTx.pairs.find((pair) => pair.pair_address === withVolume.pairAddress)
+        ?.tx_count_h24,
+    ).toBe(3);
+
+    const tokens = await ethereumTopTokens(cfg, { sort_by: "volume", limit: 20 }, opts);
+    expect(tokens.source_error).toBeNull();
+    expect(tokens.signing).toBe(false);
+    expect(tokens.note).toMatch(/Not a full-market ranking/);
+    expect(tokens.note).toMatch(/not PulseX/);
+    const fooToken = tokens.tokens.find((token) => token.symbol === "FOO")!;
+    expect(fooToken.volume_usd_h24).toBe(75);
+    expect(fooToken.pair_count).toBe(2);
+    expect(fooToken).not.toHaveProperty("volume_usd_cumulative");
+    expect(fooToken).not.toHaveProperty("liquidity_usd");
+    expect(tokens.tokens.some((token) => token.symbol === "BAR")).toBe(false);
+    expect(
+      tokens.tokens.some(
+        (token) => token.address === FORK_WETH_ADDRESS.toLowerCase(),
+      ),
+    ).toBe(false);
+    expect(JSON.stringify(tokens.tokens)).not.toMatch(/token_origin|display_symbol/);
+
+    const honeypots = await ethereumHoneypots(cfg, { limit: 20 }, opts);
+    expect(honeypots.confidence).toBe("low");
+    expect(honeypots.method).toBe("DexScreener WETH-pool screen");
+    expect(honeypots.disclaimer).toMatch(/not a confirmed honeypot/i);
+    expect(honeypots.scoreKind).toBe("heuristic_directional");
+    expect(honeypots.settlementGrade).toBe(false);
+    expect(honeypots.signing).toBe(false);
+    const flagged = new Set(honeypots.honeypots.map((row) => row.symbol));
+    expect(flagged.has("DUST")).toBe(true);
+    expect(flagged.has("TINY")).toBe(true);
+    expect(flagged.has("QUIET")).toBe(false);
+    expect(flagged.has("EDGE")).toBe(false);
+    expect(flagged.has("NOLIQ")).toBe(false);
+    expect(flagged.has("HEX")).toBe(false);
+    expect(flagged.has("DAI")).toBe(false);
+    expect(flagged.has("USDT")).toBe(false);
+    expect(flagged.has("WBTC")).toBe(false);
+    expect(flagged.has("WETH")).toBe(false);
+    expect(
+      honeypots.honeypots.some(
+        (row) => row.address === ETHEREUM_USDC_ADDRESS.toLowerCase(),
+      ),
+    ).toBe(false);
+    expect(
+      honeypots.honeypots.some(
+        (row) => row.address === USDC_FROM_ETH_ADDRESS.toLowerCase(),
+      ),
+    ).toBe(true);
+    const dustRow = honeypots.honeypots.find((row) => row.symbol === "DUST")!;
+    expect(dustRow.flags).toContain("high_volume_low_liquidity");
+    expect(dustRow.flags).not.toContain("dust_liquidity");
+    expect(dustRow).not.toHaveProperty("volume_usd_cumulative");
+    const tinyRow = honeypots.honeypots.find((row) => row.symbol === "TINY")!;
+    expect(tinyRow.flags).toEqual(["dust_liquidity"]);
+    expect(tinyRow.volume_usd_h24).toBe(0);
+  });
+
+  it("returns an empty list and source_error when DexScreener fails", async () => {
+    const { resetDexScreenerSpacing } = await import("../src/data/dexscreener.js");
+    resetDexScreenerSpacing();
+    const fetchImpl = vi.fn(async () => new Response("nope", { status: 503 }));
+    const { ethereumTopPairs, ethereumTopTokens, ethereumHoneypots } =
+      await import("../src/tools/analytics/ethereumRankings.js");
+    const opts = { fetchImpl: fetchImpl as unknown as typeof fetch, skipSpacing: true };
+    const pairs = await ethereumTopPairs(cfg, { sort_by: "volume" }, opts);
+    expect(pairs.pairs).toEqual([]);
+    expect(pairs.source_error).toMatch(/503/);
+    expect(JSON.stringify(pairs.pairs)).not.toMatch(/0x/);
+    const tokens = await ethereumTopTokens(cfg, {}, opts);
+    expect(tokens.tokens).toEqual([]);
+    expect(tokens.source_error).toMatch(/503/);
+    const honeypots = await ethereumHoneypots(cfg, {}, opts);
+    expect(honeypots.honeypots).toEqual([]);
+    expect(honeypots.count).toBe(0);
+    expect(honeypots.source_error).toMatch(/503/);
+  });
+
+  it("get_top_pairs chain=ethereum does not call PulseX", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        urls.push(String(input));
+        return new Response(
+          JSON.stringify([
+            wethPair(
+              "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              {
+                address: "0x1111111111111111111111111111111111111111",
+                symbol: "FOO",
+                name: "Foo",
+              },
+              { volume: { h24: 10 }, priceUsd: "2" },
+            ),
+          ]),
+          { status: 200 },
+        );
+      }),
+    );
+    const { handlers, server } = captureToolHandlers();
+    const { registerFreeTierAnalyticsTools } = await import(
+      "../src/tools/analytics/freeTier.js"
+    );
+    const { resetToolRegistry } = await import("../src/tools/define.js");
+    const { resetDexScreenerSpacing } = await import("../src/data/dexscreener.js");
+    resetDexScreenerSpacing();
+    resetToolRegistry();
+    registerFreeTierAnalyticsTools(server as never, baseConfig);
+    const res = await handlers.get("get_top_pairs")!({
+      chain: "ethereum",
+      sort_by: "volume",
+      limit: 5,
+    });
+    const body = parseToolJson(res);
+    expect(body.ok).toBe(true);
+    expect(body.data?.chain).toBe("ethereum");
+    expect(body.data?.signing).toBe(false);
+    expect(body.data?.source).toBe("dexscreener");
+    const pairs = body.data?.pairs as Array<Record<string, unknown>>;
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]?.volume_usd_h24).toBe(10);
+    expect(pairs[0]?.price_usd).toBe(2);
+    expect(urls.some((url) => url.includes("example.com"))).toBe(false);
+    expect(urls.some((url) => url.includes("/token-pairs/v1/ethereum/"))).toBe(true);
+  });
 });

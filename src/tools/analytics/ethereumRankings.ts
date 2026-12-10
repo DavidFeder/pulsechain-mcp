@@ -1,0 +1,398 @@
+/**
+ * Ethereum WETH-pool rankings from public DexScreener.
+ * PulseChain get_top_* / get_honeypots handlers do not call this module.
+ * Nothing here signs, and nothing here reads the PulseX subgraph.
+ */
+
+import {
+  ETHEREUM_CHAIN_ID,
+  FORK_DAI_ADDRESS,
+  FORK_USDT_ADDRESS,
+  FORK_WETH_ADDRESS,
+  HEX_ADDRESS,
+  PWBTC_ADDRESS,
+} from "../../constants.js";
+import {
+  getDexScreenerTokenPairs,
+  type DexScreenerFetchOptions,
+  type DexScreenerPairSummary,
+} from "../../data/dexscreener.js";
+import { ETHEREUM_USDC_ADDRESS } from "../../data/researchChain.js";
+import type { AppConfig } from "../../types.js";
+import { HEURISTIC_SCORE_HONESTY } from "./helpers.js";
+
+/** Ethereum WETH. On PulseChain this same address is the state-fork copy, not bridged WETH. */
+export const ETHEREUM_WETH_ANCHOR = FORK_WETH_ADDRESS;
+
+const WETH_FORK_NOTE =
+  "On PulseChain the same address is the state-fork copy, not bridged WETH.";
+
+const PAIRS_NOTE =
+  "DexScreener pools that include Ethereum WETH, not every Ethereum pair and not PulseX. " +
+  WETH_FORK_NOTE;
+
+const TOKENS_NOTE =
+  "Tokens that have a DexScreener pool with Ethereum WETH. Not a full-market ranking and not PulseX. " +
+  WETH_FORK_NOTE;
+
+const HONEYPOT_NOTE =
+  "Heuristic DexScreener screen of pools that include Ethereum WETH. Not an ABI scan and not PulseX. " +
+  WETH_FORK_NOTE;
+
+const HONEYPOT_DISCLAIMER =
+  "This is not a confirmed honeypot. Heuristic only — verify before trading.";
+
+const HONEYPOT_METHOD = "DexScreener WETH-pool screen";
+
+type RankSort = "volume" | "liquidity" | "tx_count";
+
+type TokenSide = { address: string; symbol: string; name: string };
+
+const CORE_ETHEREUM_SKIP = new Set(
+  [
+    FORK_WETH_ADDRESS,
+    ETHEREUM_USDC_ADDRESS,
+    HEX_ADDRESS,
+    FORK_DAI_ADDRESS,
+    FORK_USDT_ADDRESS,
+    PWBTC_ADDRESS,
+  ].map((address) => address.toLowerCase()),
+);
+
+function finiteNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function asSort(value: unknown): RankSort {
+  if (value === "liquidity" || value === "tx_count" || value === "volume") {
+    return value;
+  }
+  return "volume";
+}
+
+function clampLimit(value: unknown, fallback: number, max: number): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(1, Math.trunc(parsed)));
+}
+
+function metricKey(sort: RankSort): "volume_usd_h24" | "liquidity_usd" | "tx_count_h24" {
+  if (sort === "liquidity") return "liquidity_usd";
+  if (sort === "tx_count") return "tx_count_h24";
+  return "volume_usd_h24";
+}
+
+/** Selected ranking metric. Missing buys or sells are not treated as zero. */
+export function ethereumPairMetric(
+  pair: DexScreenerPairSummary,
+  sort: RankSort,
+): number | undefined {
+  if (sort === "volume") return finiteNumber(pair.volume?.h24);
+  if (sort === "liquidity") return finiteNumber(pair.liquidity?.usd);
+  const window = pair.txns?.h24;
+  if (!window) return undefined;
+  const buys = finiteNumber(window.buys);
+  const sells = finiteNumber(window.sells);
+  if (buys === undefined || sells === undefined) return undefined;
+  return buys + sells;
+}
+
+function sideView(side: DexScreenerPairSummary["baseToken"]): TokenSide {
+  return {
+    address: side.address.toLowerCase(),
+    symbol: side.symbol,
+    name: side.name,
+  };
+}
+
+/** Non-WETH side of a WETH pool. No PulseChain origin labels. */
+function counterpart(pair: DexScreenerPairSummary): TokenSide | null {
+  const weth = ETHEREUM_WETH_ANCHOR.toLowerCase();
+  const base = pair.baseToken.address.toLowerCase();
+  const quote = pair.quoteToken.address.toLowerCase();
+  if (base === weth && quote !== weth && quote !== "") return sideView(pair.quoteToken);
+  if (quote === weth && base !== weth && base !== "") return sideView(pair.baseToken);
+  return null;
+}
+
+function priceUsd(pair: DexScreenerPairSummary): number | undefined {
+  return finiteNumber(pair.priceUsd);
+}
+
+function publicSide(side: DexScreenerPairSummary["baseToken"]): {
+  address: string;
+  symbol: string;
+  name: string;
+} {
+  return {
+    address: side.address,
+    symbol: side.symbol,
+    name: side.name,
+  };
+}
+
+export interface EthereumRankedPair {
+  pair_address: string;
+  dex_id: string;
+  url: string;
+  base_token: { address: string; symbol: string; name: string };
+  quote_token: { address: string; symbol: string; name: string };
+  price_usd?: number;
+  volume_usd_h24?: number;
+  liquidity_usd?: number;
+  tx_count_h24?: number;
+}
+
+export function rankEthereumWethPairs(
+  pairs: readonly DexScreenerPairSummary[],
+  sort: RankSort,
+  limit: number,
+): EthereumRankedPair[] {
+  const scored: Array<{ pair: DexScreenerPairSummary; metric: number }> = [];
+  for (const pair of pairs) {
+    const metric = ethereumPairMetric(pair, sort);
+    if (metric === undefined) continue;
+    scored.push({ pair, metric });
+  }
+  scored.sort((a, b) => {
+    const delta = b.metric - a.metric;
+    if (delta !== 0) return delta;
+    return a.pair.pairAddress.localeCompare(b.pair.pairAddress);
+  });
+
+  return scored.slice(0, limit).map(({ pair, metric }) => {
+    const volume = sort === "volume" ? metric : ethereumPairMetric(pair, "volume");
+    const liquidity =
+      sort === "liquidity" ? metric : ethereumPairMetric(pair, "liquidity");
+    const txCount = sort === "tx_count" ? metric : ethereumPairMetric(pair, "tx_count");
+    const px = priceUsd(pair);
+    return {
+      pair_address: pair.pairAddress,
+      dex_id: pair.dexId,
+      url: pair.url,
+      base_token: publicSide(pair.baseToken),
+      quote_token: publicSide(pair.quoteToken),
+      ...(px !== undefined ? { price_usd: px } : {}),
+      ...(volume !== undefined ? { volume_usd_h24: volume } : {}),
+      ...(liquidity !== undefined ? { liquidity_usd: liquidity } : {}),
+      ...(txCount !== undefined ? { tx_count_h24: txCount } : {}),
+    };
+  });
+}
+
+export interface EthereumRankedToken {
+  address: string;
+  symbol: string;
+  name: string;
+  pair_count: number;
+  volume_usd_h24?: number;
+  liquidity_usd?: number;
+  tx_count_h24?: number;
+}
+
+export function aggregateEthereumWethTokens(
+  pairs: readonly DexScreenerPairSummary[],
+  sort: RankSort,
+  limit: number,
+): EthereumRankedToken[] {
+  const key = metricKey(sort);
+  const buckets = new Map<
+    string,
+    { address: string; symbol: string; name: string; sum: number; pair_count: number }
+  >();
+
+  for (const pair of pairs) {
+    const token = counterpart(pair);
+    if (!token) continue;
+    const metric = ethereumPairMetric(pair, sort);
+    if (metric === undefined) continue;
+    const existing = buckets.get(token.address);
+    if (!existing) {
+      buckets.set(token.address, {
+        address: token.address,
+        symbol: token.symbol,
+        name: token.name,
+        sum: metric,
+        pair_count: 1,
+      });
+      continue;
+    }
+    existing.sum += metric;
+    existing.pair_count += 1;
+    if (!existing.symbol && token.symbol) existing.symbol = token.symbol;
+    if (!existing.name && token.name) existing.name = token.name;
+  }
+
+  return [...buckets.values()]
+    .sort((a, b) => {
+      const delta = b.sum - a.sum;
+      if (delta !== 0) return delta;
+      return a.address.localeCompare(b.address);
+    })
+    .slice(0, limit)
+    .map((row) => ({
+      address: row.address,
+      symbol: row.symbol,
+      name: row.name,
+      [key]: row.sum,
+      pair_count: row.pair_count,
+    }));
+}
+
+export interface EthereumHoneypotRow {
+  address: string;
+  symbol: string;
+  name: string;
+  liquidity_usd: number;
+  volume_usd_h24: number;
+  price_usd?: number;
+  flags: string[];
+  confidence: "low";
+  method: typeof HONEYPOT_METHOD;
+  disclaimer: string;
+}
+
+function honeypotFlags(liquidity: number, volume: number): string[] {
+  const flags: string[] = [];
+  if (liquidity < 1000 && volume > 10_000) flags.push("high_volume_low_liquidity");
+  if (liquidity < 100) flags.push("dust_liquidity");
+  return flags;
+}
+
+export function screenEthereumWethHoneypots(
+  pairs: readonly DexScreenerPairSummary[],
+  limit: number,
+): EthereumHoneypotRow[] {
+  const byAddress = new Map<string, EthereumHoneypotRow>();
+
+  for (const pair of pairs) {
+    const token = counterpart(pair);
+    if (!token) continue;
+    if (CORE_ETHEREUM_SKIP.has(token.address)) continue;
+    const volume = ethereumPairMetric(pair, "volume");
+    const liquidity = ethereumPairMetric(pair, "liquidity");
+    if (volume === undefined || liquidity === undefined) continue;
+    const flags = honeypotFlags(liquidity, volume);
+    if (flags.length === 0) continue;
+    const px = priceUsd(pair);
+    const row: EthereumHoneypotRow = {
+      address: token.address,
+      symbol: token.symbol,
+      name: token.name,
+      liquidity_usd: liquidity,
+      volume_usd_h24: volume,
+      ...(px !== undefined ? { price_usd: px } : {}),
+      flags,
+      confidence: "low",
+      method: HONEYPOT_METHOD,
+      disclaimer: HONEYPOT_DISCLAIMER,
+    };
+    const previous = byAddress.get(token.address);
+    if (!previous || liquidity < previous.liquidity_usd) {
+      byAddress.set(token.address, row);
+    }
+  }
+
+  return [...byAddress.values()]
+    .sort((a, b) => {
+      const delta = a.liquidity_usd - b.liquidity_usd;
+      if (delta !== 0) return delta;
+      return a.address.localeCompare(b.address);
+    })
+    .slice(0, limit);
+}
+
+async function loadEthereumWethPairs(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  options: DexScreenerFetchOptions = {},
+): Promise<{ pairs: DexScreenerPairSummary[]; source_error: string | null }> {
+  const result = await getDexScreenerTokenPairs(config, ETHEREUM_WETH_ANCHOR, {
+    chainId: "ethereum",
+    ...options,
+  });
+  if (!result.ok) return { pairs: [], source_error: result.reason };
+  return { pairs: result.data.pairs, source_error: null };
+}
+
+function ethereumEnvelope(sourceError: string | null) {
+  return {
+    chain: "ethereum" as const,
+    chainId: ETHEREUM_CHAIN_ID,
+    researchOnly: true as const,
+    signing: false as const,
+    anchor_address: ETHEREUM_WETH_ANCHOR,
+    source: "dexscreener" as const,
+    source_error: sourceError,
+    rankingKind: HEURISTIC_SCORE_HONESTY.scoreKind,
+    settlementGrade: HEURISTIC_SCORE_HONESTY.settlementGrade,
+  };
+}
+
+export async function ethereumTopPairs(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  args: { sort_by?: unknown; limit?: unknown },
+  fetchOptions: DexScreenerFetchOptions = {},
+) {
+  const sortBy = asSort(args.sort_by);
+  const limit = clampLimit(args.limit, 20, 100);
+  const loaded = await loadEthereumWethPairs(config, fetchOptions);
+  return {
+    ...ethereumEnvelope(loaded.source_error),
+    sort_by: sortBy,
+    pairs: loaded.source_error
+      ? []
+      : rankEthereumWethPairs(loaded.pairs, sortBy, limit),
+    note: PAIRS_NOTE,
+  };
+}
+
+export async function ethereumTopTokens(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  args: { sort_by?: unknown; limit?: unknown },
+  fetchOptions: DexScreenerFetchOptions = {},
+) {
+  const sortBy = asSort(args.sort_by);
+  const limit = clampLimit(args.limit, 20, 100);
+  const loaded = await loadEthereumWethPairs(config, fetchOptions);
+  return {
+    ...ethereumEnvelope(loaded.source_error),
+    sort_by: sortBy,
+    tokens: loaded.source_error
+      ? []
+      : aggregateEthereumWethTokens(loaded.pairs, sortBy, limit),
+    note: TOKENS_NOTE,
+  };
+}
+
+export async function ethereumHoneypots(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  args: { limit?: unknown },
+  fetchOptions: DexScreenerFetchOptions = {},
+) {
+  const limit = clampLimit(args.limit, 20, 50);
+  const loaded = await loadEthereumWethPairs(config, fetchOptions);
+  const honeypots = loaded.source_error
+    ? []
+    : screenEthereumWethHoneypots(loaded.pairs, limit);
+  return {
+    chain: "ethereum" as const,
+    chainId: ETHEREUM_CHAIN_ID,
+    researchOnly: true as const,
+    signing: false as const,
+    anchor_address: ETHEREUM_WETH_ANCHOR,
+    honeypots,
+    count: honeypots.length,
+    confidence: "low" as const,
+    method: HONEYPOT_METHOD,
+    disclaimer: HONEYPOT_DISCLAIMER,
+    source: "dexscreener" as const,
+    source_error: loaded.source_error,
+    note: HONEYPOT_NOTE,
+    ...HEURISTIC_SCORE_HONESTY,
+  };
+}

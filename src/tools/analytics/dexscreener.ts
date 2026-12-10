@@ -1,5 +1,6 @@
 /**
  * PulseChain-first DexScreener market data tools (public API, no key).
+ * chain=ethereum is a research read: no signing.
  */
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -12,21 +13,81 @@ import {
   getDexScreenerTokens,
   searchDexScreenerPairs,
 } from "../../data/dexscreener.js";
+import { parseResearchChain } from "../../data/researchChain.js";
 import type { AppConfig } from "../../types.js";
+import { AppError } from "../../utils/errors.js";
 import { ok } from "../../utils/result.js";
 import { registerTool } from "../define.js";
+import { researchChainField } from "../researchChainField.js";
+
+/**
+ * researchChainField defaults to pulsechain, and the old chainId schema default
+ * did too. Applying both would hide an omitted argument and make
+ * chain=ethereum with no chainId look like a conflict with chainId=pulsechain.
+ * Same enum and description; the handler applies the PulseChain default.
+ */
+const dexChainField = researchChainField
+  .removeDefault()
+  .describe(researchChainField.description ?? "");
 
 const chainIdSchema = z
   .string()
   .min(1)
-  .default(DEFAULT_DEXSCREENER_CHAIN)
   .describe(
-    `DexScreener chain id (default: ${DEFAULT_DEXSCREENER_CHAIN}). Override only for cross-chain lookups.`,
+    `DexScreener chain id (default: ${DEFAULT_DEXSCREENER_CHAIN} when omitted). ` +
+      "When chain is omitted, this value is used. When chain is set, a different chainId is rejected.",
   );
 
 const addressSchema = z
   .string()
   .regex(/^0x[a-fA-F0-9]{40}$/, "Expected 0x + 40 hex chars");
+
+const CHAIN_NOTE =
+  " Optional chain=ethereum is research-only and does not sign. Omit chain for the PulseChain default.";
+
+/** Shared chain + chainId object so tests parse the same fields the tools advertise. */
+export const dexScreenerChainArgsSchema = z.object({
+  chain: dexChainField,
+  chainId: chainIdSchema.optional(),
+});
+
+/**
+ * Resolve DexScreener chainId from the optional research chain and chainId.
+ * Omitted chain keeps today's chainId (or pulsechain). Disagreeing values throw.
+ */
+export function resolveDexScreenerChainId(args: {
+  chain?: unknown;
+  chainId?: unknown;
+}): string {
+  const chainOmitted = args.chain === undefined || args.chain === null;
+  const chainIdText =
+    typeof args.chainId === "string" && args.chainId.trim() !== ""
+      ? args.chainId
+      : undefined;
+
+  if (chainOmitted) {
+    return chainIdText ?? DEFAULT_DEXSCREENER_CHAIN;
+  }
+
+  const chain = parseResearchChain(args.chain);
+  if (chainIdText === undefined) {
+    return chain === "ethereum" ? "ethereum" : DEFAULT_DEXSCREENER_CHAIN;
+  }
+
+  const normalizedId = chainIdText.trim().toLowerCase();
+  if (chain === "pulsechain") {
+    if (normalizedId === "pulsechain") return DEFAULT_DEXSCREENER_CHAIN;
+    throw new AppError(
+      `chain "pulsechain" does not match chainId "${chainIdText}". Pass one value, or use the same chain.`,
+      "VALIDATION_ERROR",
+    );
+  }
+  if (normalizedId === "ethereum") return "ethereum";
+  throw new AppError(
+    `chain "ethereum" does not match chainId "${chainIdText}". Pass one value, or use the same chain.`,
+    "VALIDATION_ERROR",
+  );
+}
 
 /**
  * Register DexScreener analytics tools. All read-only; fail-soft on upstream issues.
@@ -44,7 +105,8 @@ export function registerDexScreenerTools(
       "Never invent pairs from guidance. Catalogued addresses rank ahead of same-ticker unknowns; " +
       "search_flags annotate spoofs (no invented origin). " +
       "For identity prefer dexscreener_token_pairs / dexscreener_pair / get_token_info with a verified 0x. " +
-      "For price/size prefer get_token_price or address DexScreener. Fail-soft on rate limits.",
+      "For price/size prefer get_token_price or address DexScreener. Fail-soft on rate limits." +
+      CHAIN_NOTE,
     category: "analytics",
     inputSchema: {
       query: z
@@ -52,6 +114,7 @@ export function registerDexScreenerTools(
         .min(1)
         .max(200)
         .describe("Search text: symbol, name, or 0x address (symbol is discovery-only)"),
+      chain: dexChainField,
       chainId: chainIdSchema.optional(),
       pulsechainOnly: z
         .boolean()
@@ -60,7 +123,7 @@ export function registerDexScreenerTools(
     },
     handler: async (args, cfg) => {
       const result = await searchDexScreenerPairs(cfg, String(args.query), {
-        chainId: (args.chainId as string | undefined) ?? DEFAULT_DEXSCREENER_CHAIN,
+        chainId: resolveDexScreenerChainId(args),
         pulsechainOnly: args.pulsechainOnly !== false,
       });
       return ok(result);
@@ -71,15 +134,17 @@ export function registerDexScreenerTools(
     name: "dexscreener_pair",
     description:
       "Get a single DexScreener pair by pair address. chainId defaults to pulsechain. " +
-      "Returns price, liquidity, volume, and origin labels on known tokens.",
+      "Returns price, liquidity, volume, and origin labels on known tokens." +
+      CHAIN_NOTE,
     category: "analytics",
     inputSchema: {
       pairAddress: addressSchema.describe("LP / pair contract address"),
+      chain: dexChainField,
       chainId: chainIdSchema.optional(),
     },
     handler: async (args, cfg) => {
       const result = await getDexScreenerPair(cfg, String(args.pairAddress), {
-        chainId: (args.chainId as string | undefined) ?? DEFAULT_DEXSCREENER_CHAIN,
+        chainId: resolveDexScreenerChainId(args),
       });
       return ok(result);
     },
@@ -89,20 +154,19 @@ export function registerDexScreenerTools(
     name: "dexscreener_token_pairs",
     description:
       "List DexScreener pools/pairs for a token address on PulseChain (default). " +
-      "Useful market overview for PLSX, HEX, bridged DAI, etc. Origin labels attached when known.",
+      "Useful market overview for PLSX, HEX, bridged DAI, etc. Origin labels attached when known." +
+      CHAIN_NOTE,
     category: "analytics",
     inputSchema: {
       tokenAddress: addressSchema.describe("PRC-20 token contract address"),
+      chain: dexChainField,
       chainId: chainIdSchema.optional(),
     },
     handler: async (args, cfg) => {
       const result = await getDexScreenerTokenPairs(
         cfg,
         String(args.tokenAddress),
-        {
-          chainId:
-            (args.chainId as string | undefined) ?? DEFAULT_DEXSCREENER_CHAIN,
-        },
+        { chainId: resolveDexScreenerChainId(args) },
       );
       return ok(result);
     },
@@ -112,7 +176,8 @@ export function registerDexScreenerTools(
     name: "dexscreener_tokens",
     description:
       "Get DexScreener pairs for one or more token addresses (comma-separated or array, max 30). " +
-      "chainId defaults to pulsechain.",
+      "chainId defaults to pulsechain." +
+      CHAIN_NOTE,
     category: "analytics",
     inputSchema: {
       tokenAddresses: z
@@ -121,6 +186,7 @@ export function registerDexScreenerTools(
           z.string().min(42),
         ])
         .describe("Token address(es): array or comma-separated 0x strings"),
+      chain: dexChainField,
       chainId: chainIdSchema.optional(),
     },
     handler: async (args, cfg) => {
@@ -135,7 +201,7 @@ export function registerDexScreenerTools(
           .filter(Boolean);
       }
       const result = await getDexScreenerTokens(cfg, tokens, {
-        chainId: (args.chainId as string | undefined) ?? DEFAULT_DEXSCREENER_CHAIN,
+        chainId: resolveDexScreenerChainId(args),
       });
       return ok(result);
     },
@@ -145,15 +211,17 @@ export function registerDexScreenerTools(
     name: "dexscreener_boosts_latest",
     description:
       "Latest DexScreener token boosts (promoted tokens). Defaults to PulseChain-only. " +
-      "Optional market-intel signal; not a recommendation. Fail-soft on upstream errors.",
+      "Optional market-intel signal; not a recommendation. Fail-soft on upstream errors." +
+      CHAIN_NOTE,
     category: "analytics",
     inputSchema: {
+      chain: dexChainField,
       chainId: chainIdSchema.optional(),
       pulsechainOnly: z.boolean().default(true),
     },
     handler: async (args, cfg) => {
       const result = await getDexScreenerBoostsLatest(cfg, {
-        chainId: (args.chainId as string | undefined) ?? DEFAULT_DEXSCREENER_CHAIN,
+        chainId: resolveDexScreenerChainId(args),
         pulsechainOnly: args.pulsechainOnly !== false,
       });
       return ok(result);
@@ -164,15 +232,17 @@ export function registerDexScreenerTools(
     name: "dexscreener_profiles_latest",
     description:
       "Latest DexScreener token profiles. Defaults to PulseChain-only. " +
-      "Fail-soft on upstream errors.",
+      "Fail-soft on upstream errors." +
+      CHAIN_NOTE,
     category: "analytics",
     inputSchema: {
+      chain: dexChainField,
       chainId: chainIdSchema.optional(),
       pulsechainOnly: z.boolean().default(true),
     },
     handler: async (args, cfg) => {
       const result = await getDexScreenerProfilesLatest(cfg, {
-        chainId: (args.chainId as string | undefined) ?? DEFAULT_DEXSCREENER_CHAIN,
+        chainId: resolveDexScreenerChainId(args),
         pulsechainOnly: args.pulsechainOnly !== false,
       });
       return ok(result);

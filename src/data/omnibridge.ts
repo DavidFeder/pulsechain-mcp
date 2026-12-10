@@ -66,6 +66,7 @@ const MEDIATOR_ABI = parseAbi([
   "function executionDailyLimit(address) view returns (uint256)",
   "function minPerTx(address) view returns (uint256)",
   "function maxPerTx(address) view returns (uint256)",
+  "function maxAvailablePerTx(address) view returns (uint256)",
   "function isTokenRegistered(address) view returns (bool)",
   "function decimalShift(address) view returns (int256)",
   "function totalSpentPerDay(address) view returns (uint256)",
@@ -78,8 +79,13 @@ const MEDIATOR_ABI = parseAbi([
   "function requiredSignatures() view returns (uint256)",
   "function requestGasLimit() view returns (uint256)",
   "function feeManagerContract() view returns (address)",
+  "function getFeeManagerMode() view returns (bytes4)",
+  "function HOME_TO_FOREIGN_FEE() view returns (bytes32)",
+  "function FOREIGN_TO_HOME_FEE() view returns (bytes32)",
+  "function getFee(bytes32,address) view returns (uint256)",
   "function gasPrice() view returns (uint256)",
   "function message(bytes32) view returns (bytes)",
+  "function messageHash(bytes32) view returns (bytes32)",
   "function failedMessageSender(bytes32) view returns (address)",
   "function executionMaxPerTx(address) view returns (uint256)",
   "function validatorContract() view returns (address)",
@@ -239,6 +245,8 @@ export interface MediatorStatus {
   };
   requestGasLimit?: string | null;
   feeManager?: Address | null;
+  /** Public getFeeManagerMode view. Not a computed fee quote and not a transaction. */
+  feeManagerMode?: Hex | null;
   feeManagerReward?: Address | null;
   bridgeInterfacesVersion?: string | null;
 }
@@ -260,6 +268,12 @@ function shortError(err: unknown): string {
 function nonZeroWord(value: Hex | undefined): Hex | null {
   if (!value || /^0x0*$/i.test(value)) return null;
   return value;
+}
+
+/** Decoded byte length of an ABI `bytes` payload. Null when it is not stored. */
+function hexByteLength(payload: Hex | undefined): number | null {
+  if (!payload || payload === "0x" || payload.length <= 2) return null;
+  return (payload.length - 2) / 2;
 }
 
 function nonZero(addr: string | null | undefined): Address | null {
@@ -363,6 +377,11 @@ async function readMediator(
   const feeManager = live
     ? nonZero(await tryView<Address>(client, address, "feeManagerContract"))
     : undefined;
+  const feeManagerMode = !live
+    ? undefined
+    : feeManager
+      ? ((await tryView<Hex>(client, feeManager, "getFeeManagerMode")) ?? null)
+      : null;
   const feeManagerReward = feeManager
     ? nonZero(await tryView<Address>(client, feeManager, "rewardAddress"))
     : undefined;
@@ -404,6 +423,7 @@ async function readMediator(
     amb,
     requestGasLimit,
     feeManager,
+    feeManagerMode,
     feeManagerReward,
     bridgeInterfacesVersion: live ? formatBridgeVersion(interfaces) : undefined,
   };
@@ -497,6 +517,10 @@ export interface BridgeMessageStatus {
   bridge: Address;
   messageId: Hex;
   status: "stored" | "failed" | "not_stored" | "unavailable";
+  /** messageHash(bytes32). Null when the word is zero or the view is absent. */
+  messageHash: Hex | null;
+  /** Byte length of the stored message payload. Null when it is not stored. */
+  storedByteLength: number | null;
   failedSender: Address | null;
   failedReceiver: Address | null;
   failedDataHash: Hex | null;
@@ -512,6 +536,9 @@ async function readMessageStatus(
   messageId: Hex,
 ): Promise<BridgeMessageStatus> {
   const stored = await tryView<Hex>(client, bridge, "message", [messageId]);
+  const messageHash = nonZeroWord(
+    await tryView<Hex>(client, bridge, "messageHash", [messageId]),
+  );
   const failedSender = nonZero(
     await tryView<Address>(client, bridge, "failedMessageSender", [messageId]),
   );
@@ -527,7 +554,8 @@ async function readMessageStatus(
   const executed = await tryView<boolean>(client, bridge, "messageCallStatus", [
     messageId,
   ]);
-  const hasStored = Boolean(stored && stored !== "0x" && stored.length > 2);
+  const storedByteLength = hexByteLength(stored);
+  const hasStored = storedByteLength !== null;
   const status =
     failedSender || failedReceiver ? "failed" : hasStored ? "stored" : "not_stored";
   return {
@@ -536,6 +564,8 @@ async function readMessageStatus(
     bridge,
     messageId,
     status,
+    messageHash,
+    storedByteLength,
     failedSender,
     failedReceiver,
     failedDataHash,
@@ -543,10 +573,10 @@ async function readMessageStatus(
     executed: executed ?? null,
     note:
       status === "failed"
-        ? "AMB records this id as a failed message. This read does not relay or retry it."
+        ? "AMB records this id as a failed message. messageHash is a public view. This read does not relay or retry it."
         : status === "stored"
-          ? "AMB still stores this message. This read does not execute or relay it."
-          : "AMB does not currently store this id. It may have been executed already, or it was never submitted. This is not a relay.",
+          ? "AMB still stores this message. messageHash and storedByteLength are public views of the stored payload. This read does not execute, relay, or retry it."
+          : "AMB does not currently store this id. It may have been executed already, or it was never submitted. messageHash is a public view. This is not a relay or a retry.",
   };
 }
 
@@ -660,6 +690,8 @@ async function readMessages(
         bridge: zeroAddress,
         messageId,
         status: "unavailable",
+        messageHash: null,
+        storedByteLength: null,
         failedSender: null,
         failedReceiver: null,
         failedDataHash: null,
@@ -678,6 +710,8 @@ async function readMessages(
           bridge: mediator.address,
           messageId,
           status: "unavailable",
+          messageHash: null,
+          storedByteLength: null,
           failedSender: null,
           failedReceiver: null,
           failedDataHash: null,
@@ -773,6 +807,12 @@ async function readLimits(
   );
   const min = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "minPerTx", [token]);
   const max = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "maxPerTx", [token]);
+  const maxAvailable = await tryView<bigint>(
+    client,
+    HOME_TOKEN_MEDIATOR,
+    "maxAvailablePerTx",
+    [token],
+  );
   const executionMax = await tryView<bigint>(
     client,
     HOME_TOKEN_MEDIATOR,
@@ -820,6 +860,7 @@ async function readLimits(
     execution === undefined &&
     min === undefined &&
     max === undefined &&
+    maxAvailable === undefined &&
     executionMax === undefined &&
     registered === undefined &&
     shift === undefined &&
@@ -839,6 +880,7 @@ async function readLimits(
     executionDailyLimit: execution?.toString() ?? null,
     minPerTx: min?.toString() ?? null,
     maxPerTx: max?.toString() ?? null,
+    maxAvailablePerTx: maxAvailable?.toString() ?? null,
     executionMaxPerTx: executionMax?.toString() ?? null,
     decimalShift: shift?.toString() ?? null,
     totalSpentPerDay: spent?.toString() ?? null,
@@ -849,7 +891,54 @@ async function readLimits(
     withinExecutionLimit: withinExecution ?? null,
     dailyRemaining: remaining(daily, spent),
     executionRemaining: remaining(execution, executed),
-    note: "Contract views on the PulseChain token mediator. Remaining amounts are limit minus spent or executed for the current mediator day. executionMaxPerTx is the per-transaction execution cap, separate from maxPerTx. Not a fee quote, relay, or transaction.",
+    note: "Contract views on the PulseChain token mediator. Remaining amounts are limit minus spent or executed for the current mediator day. executionMaxPerTx is the per-transaction execution cap, separate from maxPerTx. Not a fee quote, relay, or transaction. maxAvailablePerTx is the mediator's own view, separate from maxPerTx and from dailyRemaining, and is not a fee quote, relay, or transaction.",
+  };
+}
+
+const TOKEN_FEE_NOTE =
+  "Public getFee view for the Ethereum original. Not collected, not a relay, not a transaction. Null when the view is absent.";
+
+/**
+ * Public fee-manager constants and getFee for the Ethereum original.
+ * Null when the fee manager or its fee-type getters are absent. Does not invent 0.
+ */
+async function readTokenFees(client: PublicClient, token: Address) {
+  const feeManager = nonZero(
+    await tryView<Address>(client, HOME_TOKEN_MEDIATOR, "feeManagerContract"),
+  );
+  if (!feeManager) return null;
+  const homeToForeignType = await tryView<Hex>(
+    client,
+    feeManager,
+    "HOME_TO_FOREIGN_FEE",
+  );
+  const foreignToHomeType = await tryView<Hex>(
+    client,
+    feeManager,
+    "FOREIGN_TO_HOME_FEE",
+  );
+  if (homeToForeignType === undefined || foreignToHomeType === undefined) {
+    return null;
+  }
+  const homeToForeignFee = await tryView<bigint>(client, feeManager, "getFee", [
+    homeToForeignType,
+    token,
+  ]);
+  const foreignToHomeFee = await tryView<bigint>(client, feeManager, "getFee", [
+    foreignToHomeType,
+    token,
+  ]);
+  return {
+    feeManager,
+    homeToForeign: {
+      feeType: homeToForeignType,
+      fee: homeToForeignFee?.toString() ?? null,
+    },
+    foreignToHome: {
+      feeType: foreignToHomeType,
+      fee: foreignToHomeFee?.toString() ?? null,
+    },
+    note: TOKEN_FEE_NOTE,
   };
 }
 
@@ -937,6 +1026,10 @@ export async function bridgedTokenLookup(
     ethereum && !ambiguous && !onChainError
       ? await readLimits(client, ethereum, checkedAmount)
       : null;
+  const fees =
+    ethereum && !ambiguous && !onChainError
+      ? await readTokenFees(client, ethereum)
+      : null;
   const bridgedSupply =
     pulsechain && !ambiguous && !onChainError
       ? ((await tryView<bigint>(client, pulsechain, "totalSupply"))?.toString() ??
@@ -991,6 +1084,7 @@ export async function bridgedTokenLookup(
       bridgedLabel: matched?.label ?? null,
     }),
     limits,
+    fees,
     bridgedSupply,
     pulseMediatorBalance,
     ethereumMediatorBalance,

@@ -527,6 +527,11 @@ describe("tool list and schemas", () => {
       "get_token_liquidity",
       "get_token_history",
       "get_market_overview",
+      "get_top_tokens",
+      "get_top_pairs",
+      "get_honeypots",
+      "defillama_pulsechain_tvl",
+      "defillama_pulsechain_protocols",
       "hex_stake_summary",
       "get_bridge_stats",
     ]) {

@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.2.7] - 2026-12-10
+Optional `chain=ethereum` now also covers `get_top_tokens`, `get_top_pairs`, `get_honeypots`, `defillama_pulsechain_tvl`, `defillama_pulsechain_protocols`, and the DexScreener tools. Rankings and the honeypot screen use public DexScreener pools that include Ethereum WETH. They are not a full-market list and not PulseX. A missing volume or liquidity figure is omitted rather than scored as zero. DefiLlama reads use the exact chain name Ethereum. DexScreener calls that omit `chain` stay on PulseChain. A conflicting `chain` and `chainId` is rejected. Calls that omit `chain` stay on PulseChain. `omnibridge_info` adds `feeManagerMode` and, on an optional `messageId`, `messageHash` and `storedByteLength`. `bridged_token_lookup` adds `maxAvailablePerTx` and a public `getFee` view (`homeToForeign` and `foreignToHome`) for the Ethereum original. No signing, relay, or transaction construction. With no `ETHEREUM_*` variables set, the tool list and health output stay PulseChain-only.
 ## [1.2.6] - 2026-12-10
 Optional `chain=ethereum` now also covers `get_token_history` and `get_market_overview`. History is DefiLlama daily prices and does not invent OHLC. Market overview is DefiLlama Ethereum TVL and does not invent PulseX volume or gainers. Calls that omit `chain` stay on PulseChain. `omnibridge_info` adds the bridge interface version and AMB source and destination chain ids. `bridged_token_lookup` and `get_bridge_stats` add `mediatorBalance`, which is not inflow or outflow. No signing, relay, or transaction construction. With no `ETHEREUM_*` variables set, the tool list and health output stay PulseChain-only.
 ## [1.2.5] - 2026-12-10
@@ -23,10 +25,8 @@ Publish-readiness housekeeping. No tool or wallet behavior change. npm metadata 
 ## [1.0.15] - 2026-11-29
 Removed offline g4mm4 execution and beacon endpoints (`rpc-pulsechain.g4mm4.io`, `rpc-testnet-pulsechain.g4mm4.io`). Default mainnet failover starts with official `https://rpc.pulsechain.com`, then canonical PublicNode, the legacy PublicNode host, and PulseChainStats. Testnet defaults to `https://rpc.v4.testnet.pulsechain.com`.
 ## [1.0.14] - 2026-11-28 — MCP TypeScript SDK **2.4.0** (node **2.1.2**). Protocol stays dual-era `2026-07-28` + `2025-11-25`.
-
 Exact pins: `@modelcontextprotocol/server` and `@modelcontextprotocol/codemod` **2.4.0**, `@modelcontextprotocol/node` **2.1.2** (`@modelcontextprotocol/core` **2.4.0**). Tool calls reject argument objects with more than 10,000 array elements and object members combined (`maxToolInputElements`). HTTP keeps the SDK default body cap (4 MiB; batches over 100 are refused). Direct `zod` floor is **^4.6.6** (bounded arrays reject before element parsing). `hono@4.13.23` and `@hono/node-server@2.1.11` are pinned directly so the HTTP adapter does not stay on the vulnerable 1.x server package npm otherwise selects. No tool-list or wallet-model change.
 ## [1.0.13] - 2026-10-21 — Node.js **24.22.1** (or 22.23.4 / 26.12.1). Node 20 is unsupported. Docker image `node:24.22.1-alpine`.
-
 ## [1.0.12] - 2026-10-02
 Read-only `pump_tires_coin` on chain 369. Slim counts **90** / **80** (full **105** / **95**). Phase comes from the verified token template `launched()` view. Progress is documented 200,000,000 PLS bid liquidity only when the factory exposes `plsReceived`. The platform PUMP token is not a launched coin. An address the creation-tx factory does not list is not marked graduated. Does not create, buy, or burn a coin. Meme coin, not financial advice.
 
