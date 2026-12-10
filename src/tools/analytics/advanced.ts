@@ -419,6 +419,7 @@ export function registerAdvancedAnalyticsTools(
       "That path does not list individual swaps, it is not a whale database, and it is not PulseX. " +
       'quotes=major also includes USDC, USDT, and DAI pools. quotes=extended adds WBTC. Omit quotes for WETH only. ' +
       "Published h1 and h6 windows stay null when DexScreener does not provide them. " +
+      "m5 windows, shorter price changes, labels, and base and quote liquidity also stay null when unpublished. " +
       "A missing volume is skipped. Omit chain for the PulseX subgraph.",
     category: "analytics",
     inputSchema: {
@@ -494,6 +495,7 @@ export function registerAdvancedAnalyticsTools(
       "swaps stays empty on that path because the source does not publish individual swaps. " +
       'quotes=major also includes USDC, USDT, and DAI pools. quotes=extended adds WBTC. Neither can be combined with pair or token. ' +
       "Published h1 and h6 windows stay null when DexScreener does not provide them. " +
+      "m5 windows, shorter price changes, labels, and base and quote liquidity also stay null when unpublished. " +
       "A missing figure stays null. Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {

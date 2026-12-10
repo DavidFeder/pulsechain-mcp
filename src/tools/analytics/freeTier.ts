@@ -159,7 +159,7 @@ export function registerFreeTierAnalyticsTools(
       "(not a rolling 24h window — see volume_window). Catalog origin labels " +
       "attach for known addresses. Public data only. " +
       "Optional chain=ethereum uses the deepest public DexScreener pair where this address is the base token. " +
-      "That path adds fdv, price_native, and the quote token when they are published, and has no PLS price. " +
+      "That path adds fdv, price_native, the quote token, volume_usd_m5, txns_m5, labels, and base and quote liquidity when they are published, and has no PLS price. " +
       "A missing figure stays null. Omit chain for the PulseX price.",
     category: "analytics",
     inputSchema: {
@@ -259,7 +259,7 @@ export function registerFreeTierAnalyticsTools(
       "Soft-fails when PulseX token entity blips if catalog or explorer can still identify the address " +
       "(partial=true, source_notes). Prefer this or dexscreener_token_pairs over symbol search. " +
       "For USD price prefer get_token_price; for quotes use pulsex_quote (router) or pulseswap_quote (multi-DEX). " +
-      "Optional chain=ethereum reads ERC-20 metadata on Ethereum mainnet (no PulseX), including totalSupply from RPC or the explorer when RPC does not answer, and adds same-address notes versus the PulseChain copy. A missing supply stays null. " +
+      "Optional chain=ethereum reads ERC-20 metadata on Ethereum mainnet (no PulseX), including totalSupply from RPC or the explorer when RPC does not answer, a soft verification hint, contract_creator plus creation_tx_hash from the public creation record, and same-address notes versus the PulseChain copy. A missing supply or creation record stays null. " +
       "Set crossChain=true for a no-RPC compare_address / token_identity_cross_chain lookup (state-fork copy, bridged e* counterpart, pHEX exception). Research-only, no signing.",
     category: "analytics",
     inputSchema: {
@@ -565,7 +565,7 @@ export function registerFreeTierAnalyticsTools(
       "Optional chain=ethereum ranks public DexScreener pools that include Ethereum WETH " +
       "(research-only, no signing, not every Ethereum pair and not PulseX). " +
       'quotes=major also includes USDC, USDT, and DAI. quotes=extended adds WBTC. Omit quotes for WETH only. ' +
-      "Published h1 and h6 volume, the h24 price change, and pair age are included when present. A missing figure is omitted. " +
+      "Published m5, h1, and h6 volume, price-change windows, pair labels, base and quote liquidity, market cap, fdv, and pair age are included when present. A missing figure is omitted. " +
       "Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
@@ -678,7 +678,8 @@ export function registerFreeTierAnalyticsTools(
       "list. Each overview section lists at most eight protocol rows with a finite " +
       "24h figure, the stablecoin section lists USD assets with a finite Ethereum " +
       "circulating figure, and yields lists at most eight pools with a finite TVL " +
-      "and APY. Those sections are not PulseX. Volume, pair counts, PLS price, and " +
+      "and APY. The fees section adds revenue_24h only when DefiLlama publishes a finite figure. " +
+      "It is not summed from protocol rows. Those sections are not PulseX. Volume, pair counts, PLS price, and " +
       "gainers stay empty on that path. Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
@@ -968,7 +969,7 @@ export function registerFreeTierAnalyticsTools(
       "Pool liquidity breakdown for a token: all major PulseX pairs, " +
       "reserves, and USD liquidity estimates. " +
       "Optional chain=ethereum uses public DexScreener pairs, ordered by published USD liquidity, and does not score a missing list as zero. " +
-      "price_usd is set only when this token is the base token. Omit chain for the PulseX breakdown.",
+      "price_usd is set only when this token is the base token. m5 windows, shorter price changes, labels, and base and quote liquidity stay null when unpublished. Omit chain for the PulseX breakdown.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
@@ -1250,7 +1251,7 @@ export function registerFreeTierAnalyticsTools(
       "Optional chain=ethereum uses the public Ethereum explorer and a public " +
       "DexScreener price. DAI, HEX, USDC, and USDT resolve as symbols. WETH and " +
       "WBTC are passed as addresses. PLS, WPLS, PLSX, and INC stay PulseChain-only. " +
-      "If no Ethereum price is found, tiers are omitted. Omit chain for the PulseChain leagues.",
+      "If no Ethereum price is found, tiers are omitted. Top holders include a public name and verification flag when the explorer reports them. Omit chain for the PulseChain leagues.",
     category: "analytics",
     inputSchema: {
       symbol: z

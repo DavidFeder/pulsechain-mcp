@@ -131,6 +131,7 @@ DexScreener rankings and the DexScreener tools:
 - `quotes=major` adds USDC, USDT, and DAI pools. `quotes=extended` adds WBTC and stETH to that set. Omit `quotes` and the WETH-only list stays. `quotes` here is a pool filter, not a swap quote.
 - Ranked pairs and recent activity include h1 and h6 volume, the h24 price change, and pair age when DexScreener publishes them. A missing figure is omitted on rankings and stays null on activity.
 - Ranked pairs include published `market_cap` and `fdv` when present.
+- Ranked pairs, recent activity, price, and liquidity also include published m5 volume and transaction windows, shorter price changes, pair labels, and base and quote liquidity. A missing figure is omitted on rankings and stays null on activity, price, and liquidity.
 
 Prices, liquidity, and safety:
 
@@ -147,13 +148,15 @@ DefiLlama and market overview:
 - Protocol rows are capped at eight rows that have a finite 24h figure, plus USD stablecoin leaders.
 - Yield pools are capped at eight rows with a finite TVL and APY. The full list is not copied.
 - The bridges section is at most eight protocol rows. A failed bridges read stays null.
+- Fees add `revenue_24h` only when DefiLlama publishes a finite figure. It is not summed from protocol rows. Chart series are not copied.
 
 History, HEX, holders, and activity:
 
 - `get_token_history` is DefiLlama daily prices. It does not fill in OHLC.
 - `hex_stake_summary` reads original HEX, not bridged eHEX.
-- `get_token_info` adds `totalSupply` from RPC, or from the explorer when RPC does not answer. It may add a soft explorer verification hint. It does not return SourceCode or ABI bodies.
-- Holder samples can include a supply share. A missing supply leaves that share empty. Samples add `top1_share` and `top10_share`.
+- `get_token_info` adds `totalSupply` from RPC, or from the explorer when RPC does not answer. It may add a soft explorer verification hint. It does not return SourceCode or ABI bodies. It also adds `contract_creator` and `creation_tx_hash` from the public creation record. A missing record stays null and does not clear name, symbol, or supply.
+- Holder samples can include a supply share. A missing supply leaves that share empty. Samples add `top1_share` and `top10_share`. Holder leagues include a public name and verification flag when the explorer reports them.
+- `blockscout_token_overview` adds holder name, contract, and verification flags, plus `transfers_count`, when the explorer reports them. Omit `chain` and those fields stay off.
 - `blockscout_contract_abi` adds EVM version, optimizer runs, and license when the explorer reports them.
 - `get_scam_alerts` is a heuristic. It omits LP-burn alerts. That omission is not a clean bill of health.
 - `get_smart_money_feed` lists WETH pools above `minUsd`. It does not invent swaps.
@@ -175,6 +178,10 @@ Returns:
 - Request gas limit, fee-manager address, `feeManagerMode`, and its reward address
 - Bridge interface version, AMB source and destination chain ids, mediator `owner()`, a `feeManager()` fallback, `gasLimitManager`, `tokenFactory`, AMB `bridgeMode`, and the AMB global decimal shift
 - `allowReentrantRequests`, plus the owner of the token factory, gas-limit manager, and forwarding-rules manager when those contracts are set
+- `defaultLimits` for address(0): default slots, not a token's limits and not inflow
+- `wplsContract` on a PLS mediator: wrapped PLS, not an e* token
+- `feeManagerRewards` from `rewardAddressList`
+- `tokenFactoryImage` from `tokenImage()`: the factory template, not a bridged token
 
 Optional `messageId` adds:
 
@@ -186,6 +193,7 @@ Optional `messageId` adds:
 - A known AMB `dataSelectorName` when one matches
 - Rows deduped by AMB bridge address, with `sharedAmbWith`
 - `gasLimitWithinMax`, comparing request gas to AMB `maxGasPerTx`
+- `alreadyProcessed` from `isAlreadyProcessed` on the collected signature count. Calldata and signature bytes are not returned
 
 `messageSender` and `messageSourceChainId` are the in-flight AMB context, not a historical sender.
 
@@ -206,6 +214,7 @@ Also returns:
 - The no-arg mediator `requestGasLimit`, a raw mapping probe, and `balanceOf` the home mediator on the same-address state-fork token. That balance is not the bridged e* balance
 - `recentDays`: at most eight mediator-day spent and executed counters. This is not USD inflow or outflow
 - `calculatedFee` when `amount` is supplied: the public `calculateFee` view for that amount
+- `bridgedContract` on the bridged token: `bridgeContract`, version, interface version, and `mintingFinished`. `bridgeContract` does not replace the resolved address
 
 Address rules:
 

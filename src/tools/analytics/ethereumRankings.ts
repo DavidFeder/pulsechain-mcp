@@ -31,6 +31,9 @@ const WETH_FORK_NOTE =
 const WINDOW_NOTE =
   "When DexScreener publishes them, rows include h1 and h6 volume, the h24 price change, pair age, and market_cap or fdv. A missing figure is omitted.";
 
+const PAIR_DEPTH_NOTE =
+  "Pair rows also include the m5 volume and transaction window, the m5, h1, and h6 price changes, labels, and base and quote liquidity when those figures are published. A missing figure is omitted.";
+
 const TOKEN_CHANGE_NOTE =
   "best_pair_price_change_h24 is the h24 change on the pair with the largest selected metric, not a weighted average.";
 
@@ -38,7 +41,9 @@ const PAIRS_NOTE =
   "DexScreener pools that include Ethereum WETH, not every Ethereum pair and not PulseX. " +
   WETH_FORK_NOTE +
   " " +
-  WINDOW_NOTE;
+  WINDOW_NOTE +
+  " " +
+  PAIR_DEPTH_NOTE;
 
 const TOKENS_NOTE =
   "Tokens that have a DexScreener pool with Ethereum WETH. Not a full-market ranking and not PulseX. " +
@@ -98,7 +103,9 @@ const EXTENDED_ANCHORS = new Map<string, string>(
 const MAJOR_PAIRS_NOTE =
   "DexScreener pools that include Ethereum WETH, USDC, USDT, or DAI, not every Ethereum pair and not PulseX. " +
   "On PulseChain those same addresses are state-fork copies, not bridged e* tokens. " +
-  WINDOW_NOTE;
+  WINDOW_NOTE +
+  " " +
+  PAIR_DEPTH_NOTE;
 
 const MAJOR_TOKENS_NOTE =
   "Tokens on the other side of a DexScreener pool with Ethereum WETH, USDC, USDT, or DAI. " +
@@ -125,7 +132,9 @@ const MAJOR_SCAM_NOTE =
 const EXTENDED_PAIRS_NOTE =
   "DexScreener pools that include Ethereum WETH, USDC, USDT, DAI, WBTC, or stETH, not every Ethereum pair and not PulseX. " +
   "On PulseChain those same addresses are state-fork copies, not bridged e* tokens. " +
-  WINDOW_NOTE;
+  WINDOW_NOTE +
+  " " +
+  PAIR_DEPTH_NOTE;
 
 const EXTENDED_TOKENS_NOTE =
   "Tokens on the other side of a DexScreener pool with Ethereum WETH, USDC, USDT, DAI, WBTC, or stETH. " +
@@ -295,11 +304,19 @@ export interface EthereumTxnWindow {
 }
 
 export interface EthereumPairWindows {
+  price_change_m5?: number;
+  price_change_h1?: number;
+  price_change_h6?: number;
   price_change_h24?: number;
+  volume_usd_m5?: number;
   volume_usd_h1?: number;
   volume_usd_h6?: number;
+  txns_m5?: EthereumTxnWindow;
   txns_h1?: EthereumTxnWindow;
   txns_h6?: EthereumTxnWindow;
+  labels?: string[];
+  liquidity_base?: number;
+  liquidity_quote?: number;
   pair_created_at?: number;
   age_days?: number;
   market_cap?: number;
@@ -308,7 +325,7 @@ export interface EthereumPairWindows {
 
 function optionalTxnWindow(
   pair: DexScreenerPairSummary,
-  key: "h1" | "h6",
+  key: "m5" | "h1" | "h6",
 ): EthereumTxnWindow | undefined {
   const window = pair.txns?.[key];
   if (!window) return undefined;
@@ -318,9 +335,18 @@ function optionalTxnWindow(
   return { buys: buys ?? null, sells: sells ?? null };
 }
 
+function publishedLabels(pair: DexScreenerPairSummary): string[] | undefined {
+  if (!Array.isArray(pair.labels)) return undefined;
+  const labels = pair.labels.filter(
+    (label) => typeof label === "string" && label.trim() !== "",
+  );
+  return labels.length > 0 ? labels : undefined;
+}
+
 /**
- * Published DexScreener windows and pair age. Missing figures are omitted.
- * pair_created_at is milliseconds. age_days is not scored as zero when creation time is absent.
+ * Published DexScreener windows, labels, reserves, and pair age.
+ * Missing figures are omitted. pair_created_at is milliseconds.
+ * age_days is not scored as zero when creation time is absent.
  */
 export function ethereumPairWindows(
   pair: DexScreenerPairSummary,
@@ -328,19 +354,35 @@ export function ethereumPairWindows(
 ): EthereumPairWindows {
   const createdMs = pairCreatedMs(pair);
   const age = createdMs === undefined ? undefined : ageInDays(createdMs, nowMs);
+  const changeM5 = finiteNumber(pair.priceChange?.m5);
+  const changeH1 = finiteNumber(pair.priceChange?.h1);
+  const changeH6 = finiteNumber(pair.priceChange?.h6);
   const change = finiteNumber(pair.priceChange?.h24);
+  const volumeM5 = finiteNumber(pair.volume?.m5);
   const volumeH1 = finiteNumber(pair.volume?.h1);
   const volumeH6 = finiteNumber(pair.volume?.h6);
+  const txnsM5 = optionalTxnWindow(pair, "m5");
   const txnsH1 = optionalTxnWindow(pair, "h1");
   const txnsH6 = optionalTxnWindow(pair, "h6");
+  const labels = publishedLabels(pair);
+  const liquidityBase = finiteNumber(pair.liquidity?.base);
+  const liquidityQuote = finiteNumber(pair.liquidity?.quote);
   const marketCap = finiteNumber(pair.marketCap);
   const fdv = finiteNumber(pair.fdv);
   return {
+    ...(changeM5 !== undefined ? { price_change_m5: changeM5 } : {}),
+    ...(changeH1 !== undefined ? { price_change_h1: changeH1 } : {}),
+    ...(changeH6 !== undefined ? { price_change_h6: changeH6 } : {}),
     ...(change !== undefined ? { price_change_h24: change } : {}),
+    ...(volumeM5 !== undefined ? { volume_usd_m5: volumeM5 } : {}),
     ...(volumeH1 !== undefined ? { volume_usd_h1: volumeH1 } : {}),
     ...(volumeH6 !== undefined ? { volume_usd_h6: volumeH6 } : {}),
+    ...(txnsM5 ? { txns_m5: txnsM5 } : {}),
     ...(txnsH1 ? { txns_h1: txnsH1 } : {}),
     ...(txnsH6 ? { txns_h6: txnsH6 } : {}),
+    ...(labels ? { labels } : {}),
+    ...(liquidityBase !== undefined ? { liquidity_base: liquidityBase } : {}),
+    ...(liquidityQuote !== undefined ? { liquidity_quote: liquidityQuote } : {}),
     ...(createdMs !== undefined ? { pair_created_at: createdMs } : {}),
     ...(age !== undefined ? { age_days: roundDays(age) } : {}),
     ...(marketCap !== undefined ? { market_cap: marketCap } : {}),
