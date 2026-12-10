@@ -31,11 +31,16 @@ import {
   fetchWalletSwaps,
 } from "../../data/subgraph.js";
 import type { AppConfig } from "../../types.js";
+import { AppError } from "../../utils/errors.js";
 import { ok } from "../../utils/result.js";
 import { assertAddress } from "../../utils/safety.js";
 import { parseResearchChain } from "../../data/researchChain.js";
 import { registerTool } from "../define.js";
-import { researchChainField } from "../researchChainField.js";
+import {
+  ethereumQuotesField,
+  rejectQuotesOnPulseChain,
+  researchChainField,
+} from "../researchChainField.js";
 import {
   ethCheckAddressRisk,
   ethDeployerReputation,
@@ -341,6 +346,7 @@ export function registerAdvancedAnalyticsTools(
       "Each alert includes confidence + method. Heuristic/directional only — not a definitive scam oracle or settlement-grade feed. " +
       "Optional chain=ethereum screens DexScreener pools that include Ethereum WETH. " +
       "That path is not an ABI scan, not PulseX, and not a confirmed scam, and it omits LP-burn alerts without treating the omission as clean. " +
+      'quotes=major also screens USDC, USDT, and DAI pools. Omit quotes for WETH only. ' +
       "Omit chain for the PulseX subgraph.",
     category: "analytics",
     inputSchema: {
@@ -349,14 +355,17 @@ export function registerAdvancedAnalyticsTools(
       minBurnUsd: z.number().min(0).default(500),
       version: versionSchema,
       chain: researchChainField,
+      quotes: ethereumQuotesField,
     },
     handler: async (args, cfg) => {
+      rejectQuotesOnPulseChain(args.chain, args.quotes);
       if (parseResearchChain(args.chain) === "ethereum") {
         return ok(
           await ethereumScamAlerts(cfg, {
             first: args.first,
             maxAgeDays: args.maxAgeDays,
             minBurnUsd: args.minBurnUsd,
+            quotes: args.quotes,
           }),
         );
       }
@@ -408,6 +417,7 @@ export function registerAdvancedAnalyticsTools(
       "'Smart money' here means large USD-notional flow only — not labeled whale DB. " +
       "Optional chain=ethereum lists public DexScreener Ethereum WETH pools whose 24h volume is above minUsd. " +
       "That path does not list individual swaps, it is not a whale database, and it is not PulseX. " +
+      'quotes=major also includes USDC, USDT, and DAI pools. Omit quotes for WETH only. ' +
       "A missing volume is skipped. Omit chain for the PulseX subgraph.",
     category: "analytics",
     inputSchema: {
@@ -420,14 +430,17 @@ export function registerAdvancedAnalyticsTools(
       skip: z.number().int().min(0).default(0),
       version: versionSchema,
       chain: researchChainField,
+      quotes: ethereumQuotesField,
     },
     handler: async (args, cfg) => {
+      rejectQuotesOnPulseChain(args.chain, args.quotes);
       if (parseResearchChain(args.chain) === "ethereum") {
         return ok(
           await ethereumSmartMoneyFeed(cfg, {
             minUsd: args.minUsd as number | undefined,
             first: args.first as number | undefined,
             skip: args.skip as number | undefined,
+            quotes: args.quotes,
           }),
         );
       }
@@ -478,6 +491,7 @@ export function registerAdvancedAnalyticsTools(
       "Filter by token **address** for identity-sensitive work. " +
       "Optional chain=ethereum returns pair-level DexScreener volume and transaction counts. " +
       "swaps stays empty on that path because the source does not publish individual swaps. " +
+      'quotes=major also includes USDC, USDT, and DAI pools, and cannot be combined with pair or token. ' +
       "A missing figure stays null. Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
@@ -488,8 +502,19 @@ export function registerAdvancedAnalyticsTools(
       skip: z.number().int().min(0).default(0),
       version: versionSchema,
       chain: researchChainField,
+      quotes: ethereumQuotesField,
     },
     handler: async (args, cfg) => {
+      rejectQuotesOnPulseChain(args.chain, args.quotes);
+      if (
+        args.quotes !== undefined &&
+        (args.pair !== undefined || args.token !== undefined)
+      ) {
+        throw new AppError(
+          "quotes cannot be combined with pair or token. Omit quotes for a single pool or token.",
+          "VALIDATION_ERROR",
+        );
+      }
       if (parseResearchChain(args.chain) === "ethereum") {
         return ok(
           await ethereumRecentActivity(cfg, {
@@ -498,6 +523,7 @@ export function registerAdvancedAnalyticsTools(
             minUsd: args.minUsd as number | undefined,
             first: args.first as number | undefined,
             skip: args.skip as number | undefined,
+            quotes: args.quotes,
           }),
         );
       }

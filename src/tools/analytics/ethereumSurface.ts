@@ -389,6 +389,110 @@ export async function ethFundingTree(
   };
 }
 
+const SHARE_SCALE = 1_000_000n;
+
+function parseRawUnits(value: string | null | undefined): bigint | null {
+  if (value == null) return null;
+  const text = String(value).trim();
+  if (!/^\d+$/.test(text)) return null;
+  return BigInt(text);
+}
+
+function formatShare(raw: bigint, supply: bigint): string {
+  const scaled = (raw * SHARE_SCALE) / supply;
+  const whole = scaled / SHARE_SCALE;
+  const fraction = (scaled % SHARE_SCALE).toString().padStart(6, "0");
+  return `${whole.toString()}.${fraction}`;
+}
+
+export interface EthereumSupplyHolder {
+  address: string;
+  balance_raw: string;
+  share: string | null;
+}
+
+/**
+ * Sample balances divided by the reported total supply.
+ * A missing supply or an unparsable balance leaves share null. It is not zero.
+ * The sample is not the full holder set.
+ */
+export function ethereumSupplyDistribution(
+  rows: ReadonlyArray<{ address: string; balance_raw: string }>,
+  totalSupply: string | null | undefined,
+): {
+  sample_count: number;
+  total_supply: string | null;
+  holders: EthereumSupplyHolder[];
+  sample_share: string | null;
+  note: string;
+} {
+  const note =
+    "Shares are this public holder sample divided by the reported total supply, scaled to six decimal places. " +
+    "The sample is not the full holder set. A missing supply or an unparsable balance leaves share null.";
+  const supply = parseRawUnits(totalSupply ?? null);
+  const parsed = rows.map((row) => ({
+    address: row.address,
+    balance_raw: row.balance_raw,
+    raw: parseRawUnits(row.balance_raw),
+  }));
+  parsed.sort((a, b) => {
+    if (a.raw === null && b.raw === null) return a.address.localeCompare(b.address);
+    if (a.raw === null) return 1;
+    if (b.raw === null) return -1;
+    if (a.raw === b.raw) return a.address.localeCompare(b.address);
+    return a.raw > b.raw ? -1 : 1;
+  });
+  if (supply === null || supply === 0n) {
+    return {
+      sample_count: rows.length,
+      total_supply: supply === null ? null : supply.toString(),
+      holders: parsed.map((row) => ({
+        address: row.address,
+        balance_raw: row.balance_raw,
+        share: null,
+      })),
+      sample_share: null,
+      note,
+    };
+  }
+  let complete = true;
+  let sampleRaw = 0n;
+  const holders = parsed.map((row) => {
+    if (row.raw === null) {
+      complete = false;
+      return { address: row.address, balance_raw: row.balance_raw, share: null };
+    }
+    sampleRaw += row.raw;
+    return {
+      address: row.address,
+      balance_raw: row.balance_raw,
+      share: formatShare(row.raw, supply),
+    };
+  });
+  return {
+    sample_count: rows.length,
+    total_supply: supply.toString(),
+    holders,
+    sample_share: complete ? formatShare(sampleRaw, supply) : null,
+    note,
+  };
+}
+
+function holderRaw(row: { value?: string; balance?: string; address?: string | { hash?: string } }): {
+  address: string;
+  balance_raw: string;
+} | null {
+  const address =
+    typeof row.address === "string"
+      ? row.address
+      : typeof row.address?.hash === "string"
+        ? row.address.hash
+        : null;
+  const balance = row.value ?? row.balance;
+  if (!address || balance == null || balance === "") return null;
+  return { address, balance_raw: String(balance) };
+}
+
 export async function ethHolderRank(
   config: AppConfig,
   tokenInput: string,
@@ -445,6 +549,10 @@ export async function ethHolderRank(
     totalSupply,
     source,
   });
+  const distributionRows = holders.flatMap((row) => {
+    const parsed = holderRaw(row);
+    return parsed ? [parsed] : [];
+  });
   return {
     token,
     address,
@@ -454,6 +562,7 @@ export async function ethHolderRank(
     totalSupply,
     tokenInfo,
     source,
+    supply_distribution: ethereumSupplyDistribution(distributionRows, totalSupply),
     ...rank,
     ...stamp(token),
   };
@@ -645,6 +754,13 @@ export async function ethHolderLeagues(
         ? []
         : bucketHoldersByLeague(priced.map((h) => ({ balanceUsd: h.balance_usd }))),
     top_holders: holders.slice(0, 20),
+    supply_distribution: ethereumSupplyDistribution(
+      holders.map((holder) => ({
+        address: holder.address,
+        balance_raw: holder.balance_raw,
+      })),
+      v2Meta?.total_supply ?? null,
+    ),
     tier_thresholds_usd: {
       poseidon: 1_000_000,
       whale: 100_000,

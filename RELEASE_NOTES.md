@@ -1,3 +1,15 @@
+# Release notes — pulsechain-mcp 1.2.10
+
+## What shipped (1.2.10)
+
+- `quotes=major` on `get_top_tokens`, `get_top_pairs`, `get_honeypots`, `get_scam_alerts`, `get_smart_money_feed`, and `get_recent_swaps` when `chain=ethereum`. The quote set is Ethereum WETH, USDC, USDT, and DAI. Pair addresses are deduped. Omit `quotes` and the WETH-only DexScreener read is the same as 1.2.9. `quotes` is rejected when `chain` is omitted or `pulsechain`. On `get_recent_swaps` it cannot be combined with `pair` or `token`. It is not a swap quote and it does not build a transaction. A missing figure is still omitted. If one anchor fails and another succeeds, the list is kept and marked partial.
+- `get_market_overview` with `chain=ethereum` keeps the PulseX volume, pair-count, PLS price, and gainer fields empty. Each DefiLlama overview section now includes at most eight protocol rows that have a finite `total24h`. The stablecoin section lists USD-pegged assets with a finite Ethereum circulating figure. A missing figure is omitted. Chart breakdowns are not copied. A failed asset list leaves `leaders` null and does not clear `circulating_usd`.
+- Ethereum `get_holder_leagues`, `get_holder_rank`, and `blockscout_token_overview` add `supply_distribution` for the public holder sample. Shares are raw balances divided by the reported total supply. The sample is not the full holder set. A missing supply or an unparsable balance leaves `share` null. Omit `chain` and the PulseChain holder payloads are unchanged.
+- `blockscout_contract_abi` with `chain=ethereum` adds `evmVersion`, `optimizerRuns`, and `licenseType` when the explorer reports them. An empty string stays null. Optimizer runs of `0` stays `0`. Omit `chain` and those keys are absent.
+- `omnibridge_info` adds `outcome` on an optional `messageId`. A stored payload with the public AMB header also returns `request` (sender, executor, gas, chain ids, data selector, and data length). The calldata is not returned. A short payload stays unrecognized and keeps `storedByteLength`. `gasLimitManagerState` reports the manager default and the public execution selectors. A zero mapping means unset, not a zero-gas transaction.
+- `bridged_token_lookup` adds `forwarding`, `interest`, and `gasCeilings` for the PulseChain home mediator and, when Ethereum RPC is configured, the Ethereum mediator. A missing view stays null. These reads do not invest, withdraw, relay, or sign. pHEX remains the preferred HEX exception. The same-address state-fork copy stays distinct from the bridged e* token.
+- No new tool names. No signing, relay, or transaction construction. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.9
 
 ## What shipped (1.2.9)

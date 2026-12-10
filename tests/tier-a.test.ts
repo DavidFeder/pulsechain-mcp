@@ -321,11 +321,14 @@ describe("DefiLlama Ethereum research reads", () => {
       volume_previous_24h: 0,
       volume_7d: 70,
       change_1d: 1.5,
+      protocols: [],
       source: "defillama",
       note: expect.stringMatching(/not PulseX/),
     });
     expect(overview.defillama_dex?.note).toMatch(/volume_24h/);
-    expect(JSON.stringify(overview.defillama_dex)).not.toMatch(/Uni|protocols|breakdown/);
+    expect(overview.defillama_dex?.note).toMatch(/Chart series are not copied/);
+    expect(JSON.stringify(overview.defillama_dex)).not.toMatch(/Uni|totalDataChart/);
+    expect(JSON.stringify(overview.defillama_dex?.protocols)).not.toMatch(/breakdown/);
     expect(overview.defillama_fees).toMatchObject({
       fees_24h: 3,
       fees_previous_24h: null,
@@ -333,19 +336,21 @@ describe("DefiLlama Ethereum research reads", () => {
       change_1d: 0,
       source: "defillama",
     });
+    expect(overview.defillama_fees?.protocols).toEqual([]);
     expect(overview.defillama_fees?.note).toMatch(/not a gas quote/i);
     expect(overview.defillama_fees?.note).toMatch(/not a transaction/i);
-    expect(JSON.stringify(overview.defillama_fees)).not.toMatch(/Aave|protocols/);
+    expect(JSON.stringify(overview.defillama_fees)).not.toMatch(/Aave|breakdown/);
     expect(overview.defillama_options).toEqual({
       notional_24h: 11,
       notional_previous_24h: 8,
       notional_7d: 70,
       change_1d: -1,
+      protocols: [],
       source: "defillama",
       note: expect.stringMatching(/not the volume_24h field/),
     });
     expect(overview.defillama_options?.note).toMatch(/Not PulseX/);
-    expect(JSON.stringify(overview.defillama_options)).not.toMatch(/Premia|protocols/);
+    expect(JSON.stringify(overview.defillama_options)).not.toMatch(/Premia|breakdown/);
     expect(overview.defillama_aggregators).toMatchObject({
       volume_24h: 6,
       volume_previous_24h: 0,
@@ -353,10 +358,12 @@ describe("DefiLlama Ethereum research reads", () => {
       change_1d: 2,
       source: "defillama",
     });
+    expect(overview.defillama_aggregators?.protocols).toEqual([]);
     expect(overview.defillama_aggregators?.note).toMatch(/not the volume_24h field/);
-    expect(JSON.stringify(overview.defillama_aggregators)).not.toMatch(/1inch|protocols/);
+    expect(JSON.stringify(overview.defillama_aggregators)).not.toMatch(/1inch|breakdown/);
     expect(overview.stablecoins).toMatchObject({
       circulating_usd: 42,
+      leaders: null,
       source: "defillama",
     });
     expect(overview.stablecoins?.note).toMatch(/USD-pegged/);
@@ -443,6 +450,128 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.defillama_options).toBeNull();
     expect(overview.defillama_aggregators).toBeNull();
     expect(overview.stablecoins?.circulating_usd).toBe(9);
+    expect(overview.stablecoins?.leaders).toBeNull();
+  });
+
+  it("keeps capped protocol and USD stablecoin leaders and drops rows without a figure", () => {
+    const fetchImpl = marketFetch((url) => {
+      if (url.includes("/overview/dexs/")) {
+        return new Response(
+          JSON.stringify({
+            total24h: 10,
+            protocols: [
+              { name: "Missing" },
+              {
+                displayName: "Small",
+                name: "small-raw",
+                slug: "small",
+                category: "Dexs",
+                total24h: 1,
+                change_1d: 0,
+                logo: "https://example.invalid/logo.png",
+                chains: ["Ethereum"],
+              },
+              {
+                name: "Big",
+                slug: "big",
+                total24h: 9,
+                change_1d: "nope",
+                breakdown24h: { Big: 9 },
+              },
+            ],
+            totalDataChart: [[1, 2]],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/stablecoins?")) {
+        return new Response(
+          JSON.stringify({
+            peggedAssets: [
+              {
+                name: "Euro",
+                symbol: "EURC",
+                pegType: "peggedEUR",
+                chainCirculating: { Ethereum: { current: { peggedEUR: 4 } } },
+              },
+              {
+                name: "Tether",
+                symbol: "USDT",
+                id: 1,
+                pegType: "peggedUSD",
+                chainCirculating: {
+                  Ethereum: {
+                    current: { peggedUSD: 20 },
+                    circulatingPrevDay: { peggedUSD: 19 },
+                  },
+                },
+              },
+              { name: "Broken", symbol: "X", pegType: "peggedUSD" },
+              {
+                name: "Circle",
+                symbol: "USDC",
+                id: "2",
+                pegType: "peggedUSD",
+                chainCirculating: { Ethereum: { current: { peggedUSD: 30 } } },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("stablecoinchains")) {
+        return new Response(
+          JSON.stringify([
+            { name: "Ethereum", totalCirculatingUSD: { peggedUSD: 42, peggedEUR: 7 } },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response("missing", { status: 404 });
+    });
+    return getEthereumMarketOverview({ httpTimeoutMs: 1000 }, { fetchImpl }).then(
+      (overview) => {
+        expect(overview.volume_24h).toBeNull();
+        expect(overview.defillama_dex?.protocols).toEqual([
+          {
+            name: "Big",
+            slug: "big",
+            category: null,
+            total_24h: 9,
+            change_1d: null,
+          },
+          {
+            name: "Small",
+            slug: "small",
+            category: "Dexs",
+            total_24h: 1,
+            change_1d: 0,
+          },
+        ]);
+        expect(JSON.stringify(overview.defillama_dex)).not.toMatch(
+          /logo|breakdown24h|totalDataChart|Missing/,
+        );
+        expect(overview.stablecoins?.circulating_usd).toBe(42);
+        expect(overview.stablecoins?.leaders).toEqual([
+          {
+            name: "Circle",
+            symbol: "USDC",
+            id: "2",
+            circulating_usd: 30,
+            circulating_previous_day_usd: null,
+          },
+          {
+            name: "Tether",
+            symbol: "USDT",
+            id: "1",
+            circulating_usd: 20,
+            circulating_previous_day_usd: 19,
+          },
+        ]);
+        expect(JSON.stringify(overview.stablecoins)).not.toMatch(/EURC|peggedEUR/);
+        expect(overview.defillama_fees).toBeNull();
+      },
+    );
   });
 });
 
@@ -1387,6 +1516,50 @@ describe("BlockScout soft-fail helpers (shipped)", () => {
       expect(result.data.contractName).toBe("WPLS");
       expect(Array.isArray(result.data.abi)).toBe(true);
       expect(result.source).toBe("blockscout");
+      expect(result.data).not.toHaveProperty("evmVersion");
+      expect(result.data).not.toHaveProperty("optimizerRuns");
+      expect(result.data).not.toHaveProperty("licenseType");
+    }
+  });
+
+  it("adds EVM version, optimizer runs, and license only when asked", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("action=getsourcecode")) {
+          return {
+            ok: true,
+            json: async () => ({
+              status: "1",
+              message: "OK",
+              result: [
+                {
+                  ContractName: "Token",
+                  CompilerVersion: "v0.8.20",
+                  EVMVersion: "paris",
+                  Runs: "0",
+                  LicenseType: "",
+                  ABI: "[]",
+                },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({ status: "0", message: "not verified", result: "" }),
+        };
+      }),
+    );
+    const extended = await getContractAbiSoft(baseConfig, WPLS_ADDRESS, {
+      extendedVerification: true,
+    });
+    expect(extended.ok).toBe(true);
+    if (extended.ok) {
+      expect(extended.data.evmVersion).toBe("paris");
+      expect(extended.data.optimizerRuns).toBe("0");
+      expect(extended.data.licenseType).toBeNull();
     }
   });
 

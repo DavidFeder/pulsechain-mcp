@@ -640,7 +640,9 @@ export function registerChainTools(
       "messageSender and messageSourceChainId are the AMB in-flight execution context, not a historical sender. " +
       "Optional messageId is a public view of whether " +
       "that id is stored, failed, or not stored, its messageHash, the storedByteLength of the stored payload, " +
-      "how many signatures are collected, messageCallStatus, numAffirmationsSigned, affirmationsSigned, messagesSigned, messageFixed, and transactionHash. It is not relayed or retried. " +
+      "how many signatures are collected, messageCallStatus, numAffirmationsSigned, affirmationsSigned, messagesSigned, messageFixed, transactionHash, and an outcome label. " +
+      "A stored payload long enough for the public AMB header also returns that header (selector and data length only, not calldata). It is not relayed or retried. " +
+      "When gasLimitManager is set, gasLimitManagerState reports the public default and per-selector ceilings. A zero mapping means unset, not a zero-gas transaction. " +
       "Does not relay, sign, or send a bridge transaction. Research only. PulseChain mediators use the PulseChain RPC. " +
       "Ethereum mediator live fields need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
     category: "chain",
@@ -680,6 +682,8 @@ export function registerChainTools(
       "When ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL is set, it also reads balanceOf the Ethereum token mediator " +
       "and ethereumMediatorLimits on the Ethereum token mediator, including that mediator's tokenRequestGasLimit. " +
       "The Ethereum mediator bridgedTokenAddress is not the PulseChain e* token and is not used as the counterpart. " +
+      "It also returns forwarding (the token-wide public rule), interest (implementation and cash threshold only), and gasCeilings. " +
+      "Those views do not invest, withdraw, relay, or send. " +
       "Does not relay or sign. Research only. Works with PulseChain RPC alone.",
     category: "chain",
     inputSchema: {

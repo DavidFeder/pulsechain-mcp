@@ -13,6 +13,7 @@ import {
   FORK_WETH_ADDRESS,
   HEX_ADDRESS,
 } from "../src/constants.js";
+import { bridgeMessageOutcome, decodeAmbMessage } from "../src/data/ambMessage.js";
 import {
   bridgedTokenLookup,
   curatedBridgeBalances,
@@ -459,6 +460,38 @@ afterEach(() => {
 });
 
 describe("omnibridge research tools", () => {
+  it("decodes a public AMB header and labels outcomes without returning calldata", () => {
+    const messageId = `0x${"ab".repeat(32)}`;
+    const sender = "1111111111111111111111111111111111111111";
+    const executor = "2222222222222222222222222222222222222222";
+    const payload = `0x${messageId.slice(2)}${sender}${executor}0007a120020100017101125e4cfbff`;
+    const decoded = decodeAmbMessage(payload as `0x${string}`);
+    expect(decoded?.gasLimit).toBe("500000");
+    expect(decoded?.sourceChainId).toBe("369");
+    expect(decoded?.destinationChainId).toBe("1");
+    expect(decoded?.dataType).toBe(0);
+    expect(decoded?.dataSelector).toBe("0x125e4cfb");
+    expect(decoded?.dataByteLength).toBe(5);
+    expect(decoded?.messageId).toBe(messageId);
+    expect(JSON.stringify(decoded)).not.toMatch(/125e4cfbff/);
+    expect(decodeAmbMessage("0x01")).toBeNull();
+    expect(
+      bridgeMessageOutcome({
+        status: "not_stored",
+        executed: null,
+        transactionHash: null,
+        messageFixed: true,
+      }),
+    ).toBe("settled");
+    expect(
+      bridgeMessageOutcome({
+        status: "stored",
+        executed: false,
+        transactionHash: null,
+        messageFixed: null,
+      }),
+    ).toBe("pending");
+  });
   it("reads PulseChain mediators and skips Ethereum when it is not configured", async () => {
     const seen = installFetch({ ethereum: "forbidden" });
     const info = await omnibridgeInfo(loadConfig({}));
@@ -784,10 +817,14 @@ describe("omnibridge research tools", () => {
     expect(pulse.every((row) => row.messageHash === MESSAGE_HASH)).toBe(true);
     expect(pulse.every((row) => (row.storedByteLength ?? 0) > 0)).toBe(true);
     expect(pulse.every((row) => row.storedByteLength === 1)).toBe(true);
+    expect(pulse.every((row) => row.outcome === "executed")).toBe(true);
+    expect(pulse.every((row) => row.request?.recognized === false)).toBe(true);
     expect(
       pulse.every((row) => /does not execute, relay, or retry/.test(row.note)),
     ).toBe(true);
     expect(eth.every((row) => row.status === "unavailable")).toBe(true);
+    expect(eth.every((row) => row.outcome === "unavailable")).toBe(true);
+    expect(eth.every((row) => row.request === null)).toBe(true);
     expect(eth.every((row) => row.messageHash === null)).toBe(true);
     expect(eth.every((row) => row.storedByteLength === null)).toBe(true);
     expect(info.relay).toBe(false);
@@ -974,9 +1011,30 @@ describe("omnibridge research tools", () => {
     expect(token?.amb?.decimalShift).toBe("8");
     expect(token?.owner).toBe(OWNER);
     expect(token?.gasLimitManager).toBe(getAddress(GAS_LIMIT_MANAGER));
+    expect(token?.gasLimitManagerState?.defaultGasLimit).toBe("200000");
+    expect(token?.gasLimitManagerState?.manager).toBe(getAddress(GAS_LIMIT_MANAGER));
+    expect(
+      token?.gasLimitManagerState?.selectors.every(
+        (row) => row.gasLimit === null && row.unset === null,
+      ),
+    ).toBe(true);
+    expect(token?.gasLimitManagerState?.note).toMatch(/unset/);
     expect(token?.forwardingRulesManager).toBe(getAddress(FORWARDING_RULES_MANAGER));
     expect(token?.tokenFactory).toBeNull();
     expect(JSON.stringify(info)).not.toMatch(/apikey|private key/i);
+    const looked = await bridgedTokenLookup(loadConfig({}), FORK_WETH_ADDRESS);
+    expect(looked.forwarding.pulsechain).toBeNull();
+    expect(looked.forwarding.ethereum).toBeNull();
+    expect(looked.interest.pulsechain).toBeNull();
+    expect(looked.interest.ethereum).toBeNull();
+    expect(looked.gasCeilings.ethereum).toBeNull();
+    expect(looked.gasCeilings.pulsechain?.defaultGasLimit).toBe("200000");
+    expect(
+      looked.gasCeilings.pulsechain?.selectors.every(
+        (row) => row.gasLimit === null && row.unset === null && row.effective === "200000",
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(looked)).not.toMatch(/invest\(|withdraw\(/);
   });
 
   it("registers both tools as research reads and leaves wallet tools unsigned", () => {
@@ -1013,7 +1071,10 @@ describe("omnibridge research tools", () => {
     expect(infoTool?.description).toMatch(/messageFixed/);
     expect(infoTool?.description).toMatch(/transactionHash/);
     expect(infoTool?.description).toMatch(/messageSender/);
+    expect(infoTool?.description).toMatch(/outcome/);
     const lookupTool = meta.find((row) => row.name === "bridged_token_lookup");
+    expect(lookupTool?.description).toMatch(/forwarding/);
+    expect(lookupTool?.description).toMatch(/interest/);
     expect(lookupTool?.description).toMatch(/maxAvailablePerTx/);
     expect(lookupTool?.description).toMatch(/getFee/);
     expect(lookupTool?.description).toMatch(/registration/);
