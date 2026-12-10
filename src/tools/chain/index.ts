@@ -628,15 +628,18 @@ export function registerChainTools(
     description:
       "Research-only status for the official PulseChain OmniBridge (bridge.pulsechain.com). " +
       "Returns the Ethereum and PulseChain token and PLS mediator addresses, whether implementation() " +
-      "shows an upgradeable proxy, the mediator on the other side, and curated bridged-versus-state-fork " +
+      "shows an upgradeable proxy, the mediator owner() (separate from the upgradeability owner), the mediator on the other side, and curated bridged-versus-state-fork " +
       "pairs (e* vs the same-address copy, including the pHEX exception), and public AMB views " +
       "(required confirmations, max gas per tx, required signatures, gas price, validator contract, " +
-      "deployed block, AMB owner, active message id, source and destination chain ids, and the validator set) " +
-      "plus the mediator request gas limit, bridge interface version, fee-manager address, feeManagerMode " +
-      "(a public getFeeManagerMode view, not a computed fee quote and not a transaction), and fee-manager reward address. " +
+      "deployed block, AMB owner, active message id, source and destination chain ids, bridgeMode, " +
+      "bridge interface version, and the validator set) " +
+      "plus the mediator request gas limit, bridge interface version, fee-manager address " +
+      "(feeManagerContract(), with a feeManager() fallback when that view is absent or zero), feeManagerMode " +
+      "(a public getFeeManagerMode view, not a computed fee quote and not a transaction), fee-manager reward address, " +
+      "gasLimitManager, forwardingRulesManager, and tokenFactory. " +
       "Optional messageId is a public view of whether " +
       "that id is stored, failed, or not stored, its messageHash, the storedByteLength of the stored payload, " +
-      "how many signatures are collected, and messageCallStatus. It is not relayed or retried. " +
+      "how many signatures are collected, messageCallStatus, numAffirmationsSigned, affirmationsSigned, messagesSigned, and messageFixed. It is not relayed or retried. " +
       "Does not relay, sign, or send a bridge transaction. Research only. PulseChain mediators use the PulseChain RPC. " +
       "Ethereum mediator live fields need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
     category: "chain",
@@ -661,13 +664,20 @@ export function registerChainTools(
       "eWETH, eDAI, eUSDC, eUSDT, eWBTC, and eHEX when the mediator does not answer. Returns both addresses, " +
       "the label bridged via OmniBridge, and identity notes that separate the bridged token from the " +
       "same-address state-fork copy (pHEX remains the preferred HEX). Optional amount is a base-unit view " +
-      "of withinLimit and withinExecutionLimit. It also reports decimal shift, spent and executed totals, " +
+      "of withinLimit and withinExecutionLimit. It also reports decimal shift, spent and executed totals " +
+      "(the 1-arg day views, or the 2-arg views with getCurrentDay() when a 1-arg view is absent), " +
       "the mediator day, remaining daily and execution headroom, executionMaxPerTx, maxAvailablePerTx " +
       "(the mediator's own view, separate from maxPerTx and from dailyRemaining), the bridged token totalSupply, " +
       "and mediatorBalance of the Ethereum original on the PulseChain token mediator. " +
+      "When a counterpart is resolved and the home mediator answered, it includes registration: " +
+      "isRegisteredAsNativeToken, isBridgedTokenDeployAcknowledged, and the home mediator bridgedTokenAddress. " +
+      "That address does not replace the resolved PulseChain address. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception. " +
       "When the home mediator fee manager is set and a counterpart is resolved, it also returns the public getFee view " +
-      "for the Ethereum original (homeToForeign and foreignToHome). That view is not collected, not a relay, and not a transaction. " +
-      "When ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL is set, it also reads balanceOf the Ethereum token mediator. " +
+      "for the Ethereum original (homeToForeign and foreignToHome). The fee manager is feeManagerContract(), or feeManager() when that view is absent. " +
+      "That view is not collected, not a relay, and not a transaction. " +
+      "When ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL is set, it also reads balanceOf the Ethereum token mediator " +
+      "and ethereumMediatorLimits on the Ethereum token mediator. " +
+      "The Ethereum mediator bridgedTokenAddress is not the PulseChain e* token and is not used as the counterpart. " +
       "Does not relay or sign. Research only. Works with PulseChain RPC alone.",
     category: "chain",
     inputSchema: {
