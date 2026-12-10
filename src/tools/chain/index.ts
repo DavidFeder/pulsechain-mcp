@@ -277,7 +277,7 @@ export function registerChainTools(
     name: "get_gas_price",
     description:
       "Current gas price and EIP-1559 fee data (maxFeePerGas / maxPriorityFeePerGas when available). " +
-      "Optional chain=ethereum adds base fee, priority fee, and a short eth_feeHistory (research-only, no signing).",
+      "Optional chain=ethereum adds base fee, priority fee, and eth_feeHistory for 1–10 blocks (default 4). Research-only, no signing. feeHistoryBlocks is ignored on PulseChain.",
     category: "chain",
     inputSchema: {
       chain: researchChainField,
@@ -305,7 +305,7 @@ export function registerChainTools(
     name: "estimate_gas",
     description:
       "Estimate gas for a prepared call (to / data / value / from). " +
-      "Optional chain=ethereum runs eth_estimateGas on Ethereum mainnet and does not send.",
+      "Optional chain=ethereum runs eth_estimateGas on Ethereum mainnet. Research-only. It does not sign or send.",
     category: "chain",
     inputSchema: {
       to: addressSchema.optional(),

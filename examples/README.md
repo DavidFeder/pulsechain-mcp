@@ -68,9 +68,18 @@ Recommended clone roots: `~/repos/pulsechain-mcp` or `~/mcp/pulsechain-mcp` (ope
 | `MAX_PLS_*` | **omitted** | Not product spend-cap safety; operator-trust = fund only what you accept |
 | `ETHEREUM_*` | public defaults in the samples | Research-only. Omit them and health stays PulseChain-only |
 
+### Optional Ethereum env
+
+The four host samples already include these lines. They are research-only. Omit them and health stays PulseChain-only. Do not add `ETHEREUM_EXPLORER_API_KEY`; the default Blockscout host does not need it.
+
+```json
+"ETHEREUM_RPC_URLS": "https://ethereum-rpc.publicnode.com,https://ethereum.publicnode.com",
+"ETHEREUM_EXPLORER_API": "https://eth.blockscout.com/api"
+```
+
 ### Ethereum research prompt
 
-Ethereum support does not sign, quote, or prepare. Copy into the agent after the server is connected:
+Ethereum and OmniBridge calls do not sign, quote, prepare, or relay. Copy into the agent after the server is connected:
 
 ```text
 get_balance for 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 with chain=ethereum

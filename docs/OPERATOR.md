@@ -40,7 +40,7 @@ PulseChainStats **website** stats are not scraped — only its public JSON-RPC i
 
 ### Ethereum research (optional)
 
-Separate from the PulseChain list. Unset `ETHEREUM_*` does not change PulseChain RPC, explorer, or tool defaults. A tool call with `chain=ethereum` is research-only (chain id 1, native ETH). It does not sign, quote, prepare, or use the wallet.
+Separate from the PulseChain list. These variables are not required for normal PulseChain use. Unset `ETHEREUM_*` does not change PulseChain RPC, explorer, health, or default tool results. A tool call with `chain=ethereum` is research-only (chain id 1, native ETH). It does not sign, quote, prepare, or use the wallet. `omnibridge_info` and `bridged_token_lookup` also run with PulseChain RPC alone.
 
 | Variable | Default when an Ethereum read runs | Notes |
 |----------|-------------------------------------|--------|

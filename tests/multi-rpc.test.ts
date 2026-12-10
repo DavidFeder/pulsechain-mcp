@@ -410,6 +410,18 @@ describe("formatAllEndpointsFailed (shipped helper)", () => {
     expect(err.message).toMatch(/get_rpc_health|PULSECHAIN_RPC_URLS/i);
   });
 
+  it("ethereum failover hint does not say the RPC is unset", async () => {
+    const { formatAllEndpointsFailed } = await import("../src/data/multiRpc.js");
+    const err = formatAllEndpointsFailed(
+      1,
+      new Error("fetch failed"),
+      "ETHEREUM_RPC_URLS",
+    );
+    expect(err.message).toMatch(/ETHEREUM_RPC_URLS/);
+    expect(err.message).toMatch(/does not change PulseChain failover/);
+    expect(err.message).not.toMatch(/not configured/);
+  });
+
   it("withRpcFailover surfaces aggregated failure when all URLs die", async () => {
     const urls = ["https://dead-a.example/rpc", "https://dead-b.example/rpc"];
     initMultiRpcState({ urls, timeoutMs: 5_000, cooldownMs: 1_000 });

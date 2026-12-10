@@ -138,7 +138,24 @@ Prefer canonical `get_*` names for chain reads; `pulsechain_*` chain tools are c
 | PulseX buy and burn | `pulsex_buy_and_burn` reads chain 369 only. Ask: "Is PulseX buy and burn running, and how much PLSX is in the dead address?" Contract read, not financial advice. It does not call `buyAndBurn` or `convertLps` |
 | Pump.tires coin | `pump_tires_coin` reads chain 369 only. Ask: "Is this Pump.tires coin still on the curve, or has it graduated?" Read-only, meme, not financial advice. It does not create, buy, or burn a coin. The platform PUMP token is not a launched coin. Address is identity |
 | Ethereum balance or token | `get_balance` or `get_token_info` with `chain=ethereum`. Research only. No signing |
-| OmniBridge | `omnibridge_info` for mediator addresses and proxy status. `bridged_token_lookup` for an e* token or its Ethereum original. Both say **bridged via OmniBridge**. They do not relay or sign. PulseChain RPC is enough |
+| Same address vs e* | `get_token_info` with `crossChain=true`. No RPC. pHEX stays the preferred HEX |
+| OmniBridge | `omnibridge_info` for mediator addresses and proxy status. `bridged_token_lookup` for an e* token or its Ethereum original. Label is **bridged via OmniBridge**. No relay or signing. PulseChain RPC is enough |
+
+### Ethereum and OmniBridge (research-only)
+
+These calls do not sign, prepare, quote, or relay. Omit `chain` and the PulseChain call is unchanged. `ETHEREUM_*` is not required for normal PulseChain use. Leave it unset and health stays PulseChain-only. A `chain=ethereum` read then uses the public Ethereum RPC and explorer defaults.
+
+```text
+get_balance for 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 with chain=ethereum
+get_token_info for 0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39 with crossChain=true
+omnibridge_info
+bridged_token_lookup for 0x02DcdD04e3F455D838cd1249292C58f3B79e3C3C
+```
+
+- Ethereum balance or ERC-20: `get_balance`, `get_token_balance`, or `get_token_info` with `chain=ethereum`.
+- Same address on both chains: `get_token_info` with `crossChain=true`. It names the state-fork copy, the bridged e* asset, and the pHEX exception. No RPC.
+- Bridge status: `omnibridge_info`. Counterpart: `bridged_token_lookup` (both addresses, label **bridged via OmniBridge**). If Ethereum RPC is not configured, the payload says so and still returns the PulseChain side.
+- Logs: `blockscout_event_logs` with `chain=ethereum` is `eth_getLogs` (max 5000 blocks, max 200 logs). `get_gas_price` with `chain=ethereum` includes a short fee history (1–10 blocks). `estimate_gas` with `chain=ethereum` does not send.
 
 `phiat_dashboard` is research-only. It reports aggregate and primary-pair market values separately, with source/timestamp labels. Liquidity reliability thresholds are critical below $10,000, high below $50,000, medium below $250,000, and low at or above $250,000.
 
@@ -213,8 +230,8 @@ Security essentials: [SECURITY.md](SECURITY.md). Residual detail: [SECURITY_DEEP
 ## Identity rules (summary)
 
 - Always settle on **contract address**, not symbol.
-- **pHEX** is the preferred PulseChain HEX; **eHEX** is bridged — do not mix stakes/global state tools casually.
-- **pDAI** (state-fork) ≠ bridged DAI; see [TOKEN_IDENTITY.md](TOKEN_IDENTITY.md) and bridge.pulsechain.com for official bridge context.
+- **pHEX** is the preferred PulseChain HEX; **eHEX** is bridged — do not mix stakes/global state tools casually. `get_token_info` with `crossChain=true` states that exception.
+- **pDAI** (state-fork) ≠ bridged DAI. Use `bridged_token_lookup` for the OmniBridge pair. See [TOKEN_IDENTITY.md](TOKEN_IDENTITY.md) and bridge.pulsechain.com.
 
 ---
 

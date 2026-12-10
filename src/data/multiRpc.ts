@@ -661,7 +661,7 @@ export function formatAllEndpointsFailed(
   const followup =
     envName === "PULSECHAIN_RPC_URLS"
       ? "Check PULSECHAIN_RPC_URLS order/local node, then get_rpc_health or pulsechain://rpc/status."
-      : `Check ${envName}. If that variable is unset, these were the public defaults (Ethereum RPC is not configured). Timeouts, HTTP 429, and connection errors are transient. This list does not change PulseChain failover.`;
+      : `Check ${envName}. Timeouts, HTTP 429, and connection errors are transient. This Ethereum list does not change PulseChain failover.`;
   return new Error(
     `All RPC endpoints failed (${tried} tried). Last error: ${detail}. ` +
       followup,

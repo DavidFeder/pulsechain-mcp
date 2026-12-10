@@ -503,9 +503,9 @@ export const RO_RESEARCH_GUIDANCE = {
     ranking:
       "get_top_tokens / get_top_pairs include origin labels + liquidity demotion. Raw pulsex_top_* also label catalogued sides but skip free-tier demotion.",
     ethereum:
-      "get_balance, get_token_info, get_gas_price, estimate_gas, get_transaction, and blockscout_event_logs with chain=ethereum. Research only. No signing. get_token_info crossChain=true needs no RPC.",
+      "get_balance with chain=ethereum for an Ethereum balance. get_token_info crossChain=true compares the same address with no RPC (state-fork, bridged e*, pHEX exception). blockscout_event_logs chain=ethereum is eth_getLogs (max 5000 blocks, 200 logs). Research only. No signing. ETHEREUM_* is optional.",
     bridge:
-      "omnibridge_info and bridged_token_lookup read https://bridge.pulsechain.com mediators. They do not relay or sign. PulseChain reads work without ETHEREUM_RPC_URLS.",
+      "omnibridge_info lists https://bridge.pulsechain.com mediators. bridged_token_lookup returns both addresses and the label bridged via OmniBridge. Research only. No relay or signing. PulseChain RPC is enough. If Ethereum RPC is not configured, the payload says so.",
   },
   knownMajorPairsNote:
     "Curated major pairs are address follow-ups for dexscreener_pair only — re-verified live; never invented as search rows. Top subgraph pool by reserve may differ from the curated major.",
