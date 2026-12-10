@@ -1,3 +1,14 @@
+# Release notes — pulsechain-mcp 1.2.8
+
+## What shipped (1.2.8)
+
+- `get_market_overview` with `chain=ethereum` still leaves PulseX `volume_24h`, pair counts, PLS price, and gainers empty. It adds separate DefiLlama sections: Ethereum DEX volume, Ethereum fees, and USD-pegged stablecoin circulation. A missing figure stays null. A failed section does not clear TVL. Omit `chain` and the PulseX overview is the same as 1.2.7.
+- `get_scam_alerts` with `chain=ethereum` screens public DexScreener pools that include Ethereum WETH. It is a heuristic. It does not scan ABIs, it is not PulseX, and it does not confirm a scam. A missing volume, liquidity, age, or trade count is skipped rather than scored as zero. LP-burn alerts are omitted and are not treated as clean. Omit `chain` and the PulseX subgraph path is unchanged.
+- DexScreener tools still default to PulseChain. `dexscreener_boosts_latest` `ranking=top` reads the top boosts feed. Omit `ranking` and the latest feed is unchanged. `dexscreener_profiles_latest` accepts `feed=community_takeovers` or `feed=ads`. Omit `feed` and the profiles payload is unchanged. `dexscreener_tokens` `includeOrders=true` reads public orders for at most five token addresses. Omit it and orders are not requested.
+- `omnibridge_info` adds the mediator `owner()` (separate from the upgradeability owner), a `feeManager()` fallback when `feeManagerContract()` is absent, `gasLimitManager`, `forwardingRulesManager`, `tokenFactory`, the AMB `bridgeMode`, the AMB interface version, and the AMB global decimal shift. That shift is not the per-token mediator shift. An optional `messageId` also reports `numAffirmationsSigned`, `affirmationsSigned`, `messagesSigned`, and `messageFixed`. No signature bytes are returned.
+- `bridged_token_lookup` keeps the resolved PulseChain address. Day totals use the 1-arg view, or the 2-arg view with the mediator day when the 1-arg view is absent. A missing total stays null. `registration` reports the home mediator's bridged-token view and does not replace the resolved address. When Ethereum RPC is configured, `ethereumMediatorLimits` is a separate Ethereum mediator view. Its `bridgedTokenAddress` is not the PulseChain e* token. pHEX remains the preferred HEX exception. The same-address state-fork copy stays distinct from the bridged e* token.
+- No new tool names. No signing, relay, or transaction construction. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.7
 
 ## What shipped (1.2.7)
