@@ -3,6 +3,7 @@
  * PulseChain RPC is enough. No signing, relay, or wallet policy changes.
  */
 import { afterEach, describe, expect, it } from "vitest";
+import { encodeFunctionData, parseAbi } from "viem";
 import { z } from "zod";
 import { loadConfig } from "../src/config.js";
 import {
@@ -31,6 +32,25 @@ const OWNER = "0x13A9594a2696D3c35F9D6E4Be6b332f699C57801";
 const BRIDGE = "0x6ef79FD6f9f840264332884240539Ed7A2dA8b2b";
 const OTHER = "0x2222222222222222222222222222222222222222";
 const ZERO = "0x0000000000000000000000000000000000000000";
+
+const VIEW_ABI = parseAbi([
+  "function messageHash(bytes32) view returns (bytes32)",
+  "function getFeeManagerMode() view returns (bytes4)",
+  "function maxAvailablePerTx(address) view returns (uint256)",
+  "function HOME_TO_FOREIGN_FEE() view returns (bytes32)",
+  "function FOREIGN_TO_HOME_FEE() view returns (bytes32)",
+  "function getFee(bytes32,address) view returns (uint256)",
+]);
+
+function selector(functionName: string, args: readonly unknown[] = []): string {
+  return encodeFunctionData({
+    abi: VIEW_ABI,
+    functionName: functionName as never,
+    args: args as never,
+  }).slice(0, 10);
+}
+
+const ZERO_BYTES32 = `0x${"0".repeat(64)}`;
 
 const SEL = {
   implementation: "0x5c60da1b",
@@ -78,6 +98,12 @@ const SEL = {
   sourceChain: "0x1544298e",
   destChain: "0xb0750611",
   mediatorBalance: "0x194153d3",
+  messageHash: selector("messageHash", [ZERO_BYTES32]),
+  feeManagerMode: selector("getFeeManagerMode"),
+  maxAvailable: selector("maxAvailablePerTx", [ZERO]),
+  homeToForeignFee: selector("HOME_TO_FOREIGN_FEE"),
+  foreignToHomeFee: selector("FOREIGN_TO_HOME_FEE"),
+  getFee: selector("getFee", [ZERO_BYTES32, ZERO]),
 } as const;
 
 const STORED_MESSAGE =
@@ -88,6 +114,10 @@ type MapMode = "catalog" | "disagree" | "zero";
 function word(hex: string): string {
   return `0x${hex.toLowerCase().replace(/^0x/, "").padStart(64, "0")}`;
 }
+
+const HOME_TO_FOREIGN_FEE_TYPE = word("a11ce");
+const FOREIGN_TO_HOME_FEE_TYPE = word("b0b");
+const MESSAGE_HASH = word("abc");
 
 function bytes4(hex: string): string {
   return `0x${hex.toLowerCase().replace(/^0x/, "").padEnd(64, "0")}`;
@@ -132,8 +162,19 @@ function callResult(to: string, data: string, mode: MapMode): string {
   if (sel === SEL.signatures) return word("1");
   if (sel === SEL.requestGas) return word("30d40");
   if (sel === SEL.feeManager) return word(OWNER);
+  if (sel === SEL.feeManagerMode) return bytes4("0x59b267f4");
   if (sel === SEL.gasPrice) return word("3b9aca00");
   if (sel === SEL.message) return STORED_MESSAGE;
+  if (sel === SEL.messageHash) return MESSAGE_HASH;
+  if (sel === SEL.maxAvailable) return word("64");
+  if (sel === SEL.homeToForeignFee) return HOME_TO_FOREIGN_FEE_TYPE;
+  if (sel === SEL.foreignToHomeFee) return FOREIGN_TO_HOME_FEE_TYPE;
+  if (sel === SEL.getFee) {
+    const feeType = `0x${data.slice(10, 74).toLowerCase()}`;
+    if (feeType === HOME_TO_FOREIGN_FEE_TYPE) return word("5");
+    if (feeType === FOREIGN_TO_HOME_FEE_TYPE) return word("7");
+    throw new Error(`unexpected fee type ${feeType}`);
+  }
   if (sel === SEL.failedSender) return word(ZERO);
   if (sel === SEL.executionMax) return word("2");
   if (sel === SEL.validator) return word(OWNER);
@@ -266,6 +307,7 @@ describe("omnibridge research tools", () => {
       expect(row.bridgeContract).toBe(BRIDGE);
       expect(row.initialized).toBe(true);
       expect(row.bridgeMode).toBe("0xb1516c26");
+      expect(row.feeManagerMode).toBe("0x59b267f4");
       expect(row.mediatorContractOnOtherSide?.toLowerCase()).not.toBe(
         row.address.toLowerCase(),
       );
@@ -290,6 +332,7 @@ describe("omnibridge research tools", () => {
     expect(token?.bridgeInterfacesVersion).toBe("3.3.0");
     expect(token?.requestGasLimit).toBe("200000");
     expect(token?.feeManager).toBe(OWNER);
+    expect(token?.feeManagerMode).toBe("0x59b267f4");
     expect(token?.feeManagerReward).toBe(OWNER);
     expect(token?.amb?.note).toMatch(/Not a relay/);
     expect(info.messages).toBeNull();
@@ -300,6 +343,7 @@ describe("omnibridge research tools", () => {
     for (const row of eth) {
       expect(row.live).toBe(false);
       expect(row.unavailableReason).toBe(ETHEREUM_RPC_NOT_CONFIGURED);
+      expect(row.feeManagerMode).toBeUndefined();
     }
     expect(seen.some((url) => url.startsWith("ethereum"))).toBe(false);
     expect(JSON.stringify(info)).not.toMatch(/apikey|private key|mnemonic/i);
@@ -317,6 +361,7 @@ describe("omnibridge research tools", () => {
       expect(row.proxy).toBe(true);
       expect(row.implementation).toBe(IMPL);
       expect(row.unavailableReason).toBeUndefined();
+      expect(row.feeManagerMode).toBe("0x59b267f4");
     }
     expect(eth.find((row) => row.role === "ethereum_token")?.mediatorContractOnOtherSide).toBe(
       OMNIBRIDGE_MEDIATORS[1].address,
@@ -339,7 +384,7 @@ describe("omnibridge research tools", () => {
   });
 
   it("resolves eWETH and eHEX from the home mediator and labels the bridge", async () => {
-    installFetch({ mode: "catalog", ethereum: "forbidden" });
+    const seen = installFetch({ mode: "catalog", ethereum: "forbidden" });
     const cfg = loadConfig({});
     const weth = await bridgedTokenLookup(cfg, BRIDGED_WETH_ADDRESS);
     expect(weth.found).toBe(true);
@@ -362,7 +407,19 @@ describe("omnibridge research tools", () => {
     expect(weth.limits?.executionDailyLimit).toBe("2000");
     expect(weth.limits?.minPerTx).toBe("1");
     expect(weth.limits?.maxPerTx).toBe("500");
+    expect(weth.limits?.maxAvailablePerTx).toBe("100");
     expect(weth.limits?.executionMaxPerTx).toBe("2");
+    expect(weth.limits?.note).toMatch(
+      /maxAvailablePerTx is the mediator's own view, separate from maxPerTx and from dailyRemaining/,
+    );
+    expect(weth.fees?.feeManager).toBe(OWNER);
+    expect(weth.fees?.homeToForeign.feeType).toBe(HOME_TO_FOREIGN_FEE_TYPE);
+    expect(weth.fees?.homeToForeign.fee).toBe("5");
+    expect(weth.fees?.foreignToHome.feeType).toBe(FOREIGN_TO_HOME_FEE_TYPE);
+    expect(weth.fees?.foreignToHome.fee).toBe("7");
+    expect(weth.fees?.note).toMatch(/Not collected/);
+    expect(weth.fees?.note).toMatch(/not a relay/i);
+    expect(weth.fees?.note).toMatch(/not a transaction/i);
     expect(weth.bridgedSupply).toBe("100");
     expect(weth.pulseMediatorBalance?.balance).toBe("55");
     expect(weth.pulseMediatorBalance?.token).toBe(FORK_WETH_ADDRESS);
@@ -387,6 +444,8 @@ describe("omnibridge research tools", () => {
     expect(limited.relay).toBe(false);
     expect(weth.ethereumRpc.configured).toBe(false);
     expect(weth.ethereumRpc.message).toBe(ETHEREUM_RPC_NOT_CONFIGURED);
+    expect(weth.researchOnly).toBe(true);
+    expect(seen.some((url) => url.startsWith("ethereum"))).toBe(false);
 
     const hex = await bridgedTokenLookup(cfg, HEX_ADDRESS);
     expect(hex.found).toBe(true);
@@ -399,7 +458,15 @@ describe("omnibridge research tools", () => {
       "ethereum_original_and_pulsechain_state_fork",
     );
     expect(hex.identity.phexException).toBe(true);
+    expect(hex.identity.pulsechainStateFork.address).toBe(HEX_ADDRESS);
     expect(hex.identity.pulsechainBridged.address).toBe(EHEX_ADDRESS);
+    expect(hex.ethereum?.address).toBe(HEX_ADDRESS);
+    expect(hex.limits?.maxAvailablePerTx).toBe("100");
+    expect(hex.fees?.homeToForeign.fee).toBe("5");
+    expect(hex.fees?.foreignToHome.fee).toBe("7");
+    expect(hex.researchOnly).toBe(true);
+    expect(hex.signing).toBe(false);
+    expect(hex.relay).toBe(false);
   });
 
   it("uses the curated e* map when the mediator has no mapping", async () => {
@@ -509,7 +576,15 @@ describe("omnibridge research tools", () => {
     expect(pulse.every((row) => row.failedReceiver === null)).toBe(true);
     expect(pulse.every((row) => row.executed === true)).toBe(true);
     expect(pulse.every((row) => row.messageId === messageId)).toBe(true);
+    expect(pulse.every((row) => row.messageHash === MESSAGE_HASH)).toBe(true);
+    expect(pulse.every((row) => (row.storedByteLength ?? 0) > 0)).toBe(true);
+    expect(pulse.every((row) => row.storedByteLength === 1)).toBe(true);
+    expect(
+      pulse.every((row) => /does not execute, relay, or retry/.test(row.note)),
+    ).toBe(true);
     expect(eth.every((row) => row.status === "unavailable")).toBe(true);
+    expect(eth.every((row) => row.messageHash === null)).toBe(true);
+    expect(eth.every((row) => row.storedByteLength === null)).toBe(true);
     expect(info.relay).toBe(false);
     expect(info.signing).toBe(false);
     await expect(omnibridgeInfo(loadConfig({}), "0x1234")).rejects.toThrow(/messageId/);
@@ -534,7 +609,15 @@ describe("omnibridge research tools", () => {
       expect(tool?.write).toBe(false);
       expect(tool?.description).toMatch(/does not relay/i);
       expect(tool?.description).toMatch(/sign/i);
+      expect(tool?.description).toMatch(/research only/i);
     }
+    const infoTool = meta.find((row) => row.name === "omnibridge_info");
+    expect(infoTool?.description).toMatch(/messageHash/);
+    expect(infoTool?.description).toMatch(/storedByteLength/);
+    expect(infoTool?.description).toMatch(/feeManagerMode/);
+    const lookupTool = meta.find((row) => row.name === "bridged_token_lookup");
+    expect(lookupTool?.description).toMatch(/maxAvailablePerTx/);
+    expect(lookupTool?.description).toMatch(/getFee/);
     expect(Object.keys(schemas.get("omnibridge_info")?.shape ?? {})).toEqual([
       "messageId",
     ]);

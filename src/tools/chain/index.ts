@@ -632,10 +632,12 @@ export function registerChainTools(
       "pairs (e* vs the same-address copy, including the pHEX exception), and public AMB views " +
       "(required confirmations, max gas per tx, required signatures, gas price, validator contract, " +
       "deployed block, AMB owner, active message id, source and destination chain ids, and the validator set) " +
-      "plus the mediator request gas limit, bridge interface version, fee-manager address, and fee-manager reward address. " +
+      "plus the mediator request gas limit, bridge interface version, fee-manager address, feeManagerMode " +
+      "(a public getFeeManagerMode view, not a computed fee quote and not a transaction), and fee-manager reward address. " +
       "Optional messageId is a public view of whether " +
-      "that id is stored, failed, or not stored, how many signatures are collected, and messageCallStatus. It is not relayed. " +
-      "Does not relay, sign, or send a bridge transaction. PulseChain mediators use the PulseChain RPC. " +
+      "that id is stored, failed, or not stored, its messageHash, the storedByteLength of the stored payload, " +
+      "how many signatures are collected, and messageCallStatus. It is not relayed or retried. " +
+      "Does not relay, sign, or send a bridge transaction. Research only. PulseChain mediators use the PulseChain RPC. " +
       "Ethereum mediator live fields need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
     category: "chain",
     inputSchema: {
@@ -660,10 +662,13 @@ export function registerChainTools(
       "the label bridged via OmniBridge, and identity notes that separate the bridged token from the " +
       "same-address state-fork copy (pHEX remains the preferred HEX). Optional amount is a base-unit view " +
       "of withinLimit and withinExecutionLimit. It also reports decimal shift, spent and executed totals, " +
-      "the mediator day, remaining daily and execution headroom, executionMaxPerTx, the bridged token totalSupply, " +
+      "the mediator day, remaining daily and execution headroom, executionMaxPerTx, maxAvailablePerTx " +
+      "(the mediator's own view, separate from maxPerTx and from dailyRemaining), the bridged token totalSupply, " +
       "and mediatorBalance of the Ethereum original on the PulseChain token mediator. " +
+      "When the home mediator fee manager is set and a counterpart is resolved, it also returns the public getFee view " +
+      "for the Ethereum original (homeToForeign and foreignToHome). That view is not collected, not a relay, and not a transaction. " +
       "When ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL is set, it also reads balanceOf the Ethereum token mediator. " +
-      "Does not relay or sign. Works with PulseChain RPC alone.",
+      "Does not relay or sign. Research only. Works with PulseChain RPC alone.",
     category: "chain",
     inputSchema: {
       address: addressSchema.describe(

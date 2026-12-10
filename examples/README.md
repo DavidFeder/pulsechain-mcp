@@ -88,9 +88,10 @@ blockscout_event_logs with chain=ethereum, address 0xC02aaA39b223FE8D0A0e5C4F27e
 get_gas_price with chain=ethereum
 omnibridge_info
 bridged_token_lookup for 0x02DcdD04e3F455D838cd1249292C58f3B79e3C3C
+get_top_pairs with chain=ethereum
 ```
 
-`crossChain=true` needs no RPC. It names the PulseChain state-fork copy, the bridged e* asset, and the pHEX exception. `omnibridge_info` and `bridged_token_lookup` are research-only. They read the PulseChain home mediator without `ETHEREUM_*` and label the pair **bridged via OmniBridge**. They do not relay or sign.
+`crossChain=true` needs no RPC. It names the PulseChain state-fork copy, the bridged e* asset, and the pHEX exception. `omnibridge_info` and `bridged_token_lookup` are research-only. They read the PulseChain home mediator without `ETHEREUM_*` and label the pair **bridged via OmniBridge**. An optional message id adds `messageHash` and `storedByteLength`. The token lookup adds `maxAvailablePerTx` and a public `getFee` view. They do not relay or sign. `get_top_pairs` with `chain=ethereum` lists public DexScreener pools that include Ethereum WETH. Omit `chain` and the PulseX ranking is unchanged.
 
 ### Wallets-on host shape (recommended)
 

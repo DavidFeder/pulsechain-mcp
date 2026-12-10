@@ -16,10 +16,14 @@ import {
   extractPulseChainTvlFromChainTvls,
   findNamedChainRow,
   findPulseChainRow,
+  getEthereumChainTvl,
   getEthereumMarketOverview,
+  getEthereumProtocols,
   getEthereumTokenHistory,
   getPulseChainProtocols,
   getPulseChainTvl,
+  normalizeEthereumChainTvl,
+  normalizeEthereumProtocols,
   isPulseChainLabel,
   normalizeEthereumCoinChart,
   normalizeHistoricalChainTvl,
@@ -48,6 +52,7 @@ import {
 } from "../src/constants.js";
 import type { AppConfig } from "../src/types.js";
 import { getRegisteredTools, resetToolRegistry } from "../src/tools/define.js";
+import { registerTierATools } from "../src/tools/analytics/tierA.js";
 import { registerAllTools } from "../src/tools/registry.js";
 import { REGISTERED_TOOL_COUNT_RESEARCH_ONLY } from "./helpers/toolInventory.js";
 
@@ -325,6 +330,296 @@ describe("DefiLlama soft-fail HTTP (shipped)", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.reason).toMatch(/timed out/i);
+    }
+  });
+});
+
+describe("DefiLlama Ethereum chain reads", () => {
+  const chainsBody = [
+    { name: "EthereumPoW", tvl: 9, tokenSymbol: "ETHW" },
+    { name: "EthereumClassic", tvl: 8, tokenSymbol: "ETC" },
+    { name: "Ethereum", tvl: 42, tokenSymbol: "ETH" },
+    { name: "PulseChain", tvl: 5, tokenSymbol: "PLS", gecko_id: "pulsechain" },
+  ];
+
+  it("selects the exact Ethereum row and fails soft without inventing TVL", () => {
+    const row = normalizeEthereumChainTvl(chainsBody);
+    expect(row).toMatchObject({
+      chain: "ethereum",
+      chainId: 1,
+      name: "Ethereum",
+      tvl: 42,
+    });
+    expect(row?.note).toMatch(/DefiLlama Ethereum chain TVL/);
+    expect(row?.note).toMatch(/not PulseChain/);
+    expect(
+      normalizeEthereumChainTvl([
+        { name: "EthereumClassic", tvl: 8 },
+        { name: "EthereumPoW", tvl: 9 },
+      ]),
+    ).toBeNull();
+  });
+
+  it("getEthereumChainTvl soft-fails on HTTP errors and on a missing Ethereum row", async () => {
+    const httpFail = await getEthereumChainTvl(baseConfig, {
+      fetchImpl: async () =>
+        ({
+          ok: false,
+          status: 500,
+          json: async () => ({}),
+        }) as Response,
+    });
+    expect(httpFail.ok).toBe(false);
+    if (!httpFail.ok) {
+      expect(httpFail.source).toBe("defillama");
+      expect(httpFail.reason).toMatch(/500/);
+      expect(httpFail).not.toHaveProperty("data");
+    }
+
+    const missing = await getEthereumChainTvl(baseConfig, {
+      fetchImpl: async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => [
+            { name: "EthereumClassic", tvl: 1 },
+            { name: "EthereumPoW", tvl: 2 },
+          ],
+        }) as Response,
+    });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) {
+      expect(missing.reason).toMatch(/Ethereum/);
+      expect(JSON.stringify(missing)).not.toMatch(/"tvl"/);
+    }
+  });
+
+  it("ranks finite Ethereum TVL and omits a missing figure instead of zero", () => {
+    const body = [
+      {
+        name: "Uniswap",
+        slug: "uniswap",
+        category: "Dexs",
+        tvl: 100,
+        chains: ["Ethereum"],
+        chainTvls: { Ethereum: 40, "Ethereum-staking": 999 },
+      },
+      {
+        name: "Aave",
+        slug: "aave",
+        category: "Lending",
+        tvl: 80,
+        chains: ["Ethereum", "Pulse"],
+        chainTvls: { Ethereum: 90, Pulse: 1 },
+      },
+      {
+        name: "Listed only",
+        slug: "listed",
+        category: "Dexs",
+        tvl: 5,
+        chains: ["Ethereum"],
+        chainTvls: { "Ethereum-staking": 5 },
+      },
+      {
+        name: "Classic",
+        slug: "classic",
+        category: "Dexs",
+        tvl: 7,
+        chains: ["EthereumClassic"],
+        chainTvls: { EthereumClassic: 7 },
+      },
+      {
+        name: "PoW",
+        slug: "pow",
+        category: "Dexs",
+        tvl: 7,
+        chains: ["EthereumPoW"],
+        chainTvls: { EthereumPoW: 7 },
+      },
+      {
+        name: "Zero",
+        slug: "zero",
+        category: "Dexs",
+        tvl: 1,
+        chains: ["Pulse"],
+        chainTvls: { Ethereum: 0 },
+      },
+    ];
+    const ranked = normalizeEthereumProtocols(body, { limit: 10 });
+    expect(ranked.chain).toBe("ethereum");
+    expect(ranked.chainId).toBe(1);
+    expect(ranked.chainFilter).toBe("Ethereum");
+    expect(ranked.note).toMatch(/not PulseX/);
+    expect(ranked.note).toMatch(/historical/);
+    expect(ranked.protocols.map((row) => row.slug)).toEqual([
+      "aave",
+      "uniswap",
+      "zero",
+    ]);
+    expect(ranked.protocols[0]).not.toHaveProperty("pulseTvl");
+    expect(ranked.protocols[1]?.ethereumTvl).toBe(40);
+    expect(ranked.protocols[2]?.ethereumTvl).toBe(0);
+
+    const dexs = normalizeEthereumProtocols(body, {
+      limit: 10,
+      category: "Dexs",
+    });
+    expect(dexs.protocols.map((row) => row.slug)).toEqual(["uniswap", "zero"]);
+  });
+
+  it("keeps the PulseChain DefiLlama tool payload unchanged", async () => {
+    const protocolsBody = [
+      {
+        name: "PulseX",
+        slug: "pulsex",
+        category: "Dexs",
+        tvl: 16,
+        chains: ["Pulse"],
+        chainTvls: { Pulse: 16 },
+      },
+      {
+        name: "Uniswap",
+        slug: "uniswap",
+        category: "Dexs",
+        tvl: 100,
+        chains: ["Ethereum"],
+        chainTvls: { Ethereum: 40 },
+      },
+    ];
+    const fetchImpl = vi.fn(async (url: string) => {
+      const target = String(url);
+      if (target.includes("/v2/chains")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => chainsBody,
+        } as Response;
+      }
+      if (target.includes("/protocols")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => protocolsBody,
+        } as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+
+    const handlers = new Map<
+      string,
+      (args?: Record<string, unknown>) => Promise<{
+        content: Array<{ text: string }>;
+      }>
+    >();
+    resetToolRegistry();
+    registerTierATools(
+      {
+        registerTool: (name: string, _config: unknown, cb: unknown) => {
+          handlers.set(
+            name,
+            cb as (args?: Record<string, unknown>) => Promise<{
+              content: Array<{ text: string }>;
+            }>,
+          );
+        },
+      } as never,
+      baseConfig,
+    );
+
+    const parse = async (
+      name: string,
+      args?: Record<string, unknown>,
+    ): Promise<Record<string, unknown>> => {
+      const res = await handlers.get(name)!(args);
+      return JSON.parse(res.content[0]!.text) as Record<string, unknown>;
+    };
+
+    const directTvl = await getPulseChainTvl(baseConfig, { fetchImpl });
+    const omitted = await parse("defillama_pulsechain_tvl");
+    const explicit = await parse("defillama_pulsechain_tvl", {
+      chain: "pulsechain",
+    });
+    expect(directTvl.ok).toBe(true);
+    if (!directTvl.ok) return;
+    const omittedData = (omitted.data as { data: Record<string, unknown> }).data;
+    const explicitData = (explicit.data as { data: Record<string, unknown> }).data;
+    expect(Object.keys(omittedData).sort()).toEqual(
+      Object.keys(directTvl.data).sort(),
+    );
+    expect(Object.keys(explicitData).sort()).toEqual(
+      Object.keys(directTvl.data).sort(),
+    );
+    expect(omittedData.name).toBe("PulseChain");
+    expect(omittedData.tvl).toBe(5);
+    expect(omittedData).not.toHaveProperty("chain");
+    expect(explicitData).not.toHaveProperty("chain");
+
+    const ethTvl = await parse("defillama_pulsechain_tvl", { chain: "ethereum" });
+    const ethTvlData = (ethTvl.data as { ok: boolean; data: Record<string, unknown> });
+    expect(ethTvlData.ok).toBe(true);
+    expect(ethTvlData.data).toMatchObject({
+      chain: "ethereum",
+      chainId: 1,
+      name: "Ethereum",
+      tvl: 42,
+    });
+    expect(String(ethTvlData.data.note)).toMatch(/not PulseChain/);
+
+    const directProtocols = await getPulseChainProtocols(baseConfig, {
+      fetchImpl,
+      limit: 20,
+    });
+    const pulseProtocols = await parse("defillama_pulsechain_protocols");
+    expect(directProtocols.ok).toBe(true);
+    if (!directProtocols.ok) return;
+    const pulsePayload = (
+      pulseProtocols.data as { data: Record<string, unknown> }
+    ).data;
+    expect(Object.keys(pulsePayload).sort()).toEqual(
+      Object.keys(directProtocols.data).sort(),
+    );
+    expect(pulsePayload.chainFilter).toBe("Pulse");
+    expect(pulsePayload).not.toHaveProperty("chain");
+    const pulseRows = pulsePayload.protocols as Array<Record<string, unknown>>;
+    expect(pulseRows.map((row) => row.slug)).toEqual(["pulsex"]);
+    expect(pulseRows[0]).toHaveProperty("pulseTvl", 16);
+    expect(pulseRows[0]).not.toHaveProperty("ethereumTvl");
+
+    const ethProtocols = await parse("defillama_pulsechain_protocols", {
+      chain: "ethereum",
+    });
+    const ethPayload = (
+      ethProtocols.data as { data: Record<string, unknown> }
+    ).data;
+    expect(ethPayload.chain).toBe("ethereum");
+    expect(ethPayload.chainId).toBe(1);
+    expect(ethPayload.chainFilter).toBe("Ethereum");
+    expect(String(ethPayload.note)).toMatch(/historical/);
+    const ethRows = ethPayload.protocols as Array<Record<string, unknown>>;
+    expect(ethRows.map((row) => row.slug)).toEqual(["uniswap"]);
+    expect(ethRows[0]).toHaveProperty("ethereumTvl", 40);
+    expect(ethRows[0]).not.toHaveProperty("pulseTvl");
+  });
+
+  it("getEthereumProtocols soft-fails like the PulseChain helper", async () => {
+    const result = await getEthereumProtocols(baseConfig, {
+      fetchImpl: async () =>
+        ({
+          ok: false,
+          status: 502,
+          json: async () => ({}),
+        }) as Response,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      source: "defillama",
+      status: 502,
+      path: "/protocols",
+    });
+    if (!result.ok) {
+      expect(result.reason).toMatch(/502/);
+      expect(result).not.toHaveProperty("data");
     }
   });
 });

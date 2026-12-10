@@ -55,6 +55,11 @@ import { researchChainField } from "../researchChainField.js";
 import { curatedBridgeBalances } from "../../data/omnibridge.js";
 import { ethGetTokenInfo } from "../chain/ethereumReads.js";
 import {
+  ethereumHoneypots,
+  ethereumTopPairs,
+  ethereumTopTokens,
+} from "./ethereumRankings.js";
+import {
   ethHolderLeagues,
   ethTokenLiquidity,
   ethTokenPrice,
@@ -431,7 +436,9 @@ export function registerFreeTierAnalyticsTools(
       "(subgraph orderBy). Public PulseX data. Catalogued addresses include " +
       "display_symbol / token_origin (e.g. pHEX vs eHEX, pDAI vs DAI) — never invented for unknowns. " +
       "liquidity_usd_estimate demotes absurd subgraph derivedUSD products (not invented ranks). " +
-      "Ranking is heuristic/directional — not settlement-grade.",
+      "Ranking is heuristic/directional — not settlement-grade. " +
+      "Optional chain=ethereum ranks tokens on the other side of public DexScreener Ethereum WETH pools " +
+      "(research-only, no signing, not a full-market or PulseX ranking). Omit chain for the PulseX subgraph ranking.",
     category: "analytics",
     inputSchema: {
       sort_by: z
@@ -440,8 +447,17 @@ export function registerFreeTierAnalyticsTools(
         .describe("Sort field"),
       limit: z.number().int().min(1).max(100).default(20),
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethereumTopTokens(cfg, {
+            sort_by: args.sort_by,
+            limit: args.limit,
+          }),
+        );
+      }
       const sortBy = (args.sort_by as string) ?? "volume";
       const limit = (args.limit as number) ?? 20;
       const version = asVersion(args.version);
@@ -533,7 +549,9 @@ export function registerFreeTierAnalyticsTools(
       "(e.g. pHEX/eHEX, pDAI/DAI). " +
       "IMPORTANT: token0_price and token1_price are pair-relative (token1 per token0 / inverse), " +
       "NOT USD — prefer reserves, get_token_price, or DexScreener by address for pricing. " +
-      "Ranking is heuristic/directional — not settlement-grade.",
+      "Ranking is heuristic/directional — not settlement-grade. " +
+      "Optional chain=ethereum ranks public DexScreener pools that include Ethereum WETH " +
+      "(research-only, no signing, not every Ethereum pair and not PulseX). Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
       sort_by: z
@@ -541,8 +559,17 @@ export function registerFreeTierAnalyticsTools(
         .default("volume"),
       limit: z.number().int().min(1).max(100).default(20),
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethereumTopPairs(cfg, {
+            sort_by: args.sort_by,
+            limit: args.limit,
+          }),
+        );
+      }
       const sortBy = (args.sort_by as string) ?? "volume";
       const limit = (args.limit as number) ?? 20;
       const version = asVersion(args.version);
@@ -975,13 +1002,19 @@ export function registerFreeTierAnalyticsTools(
       "HEURISTIC list of recently suspicious / high-risk tokens from public " +
       "PulseX + contract signals (low liquidity vs volume, suspicious ABI, " +
       "transfer simulation). NOT a guarantee of honeypot status — labels " +
-      "confidence and method. For screening only.",
+      "confidence and method. For screening only. " +
+      "Optional chain=ethereum is a DexScreener WETH-pool heuristic " +
+      "(research-only, no signing, not a confirmed honeypot, no ABI scan). Omit chain for the PulseX screen.",
     category: "analytics",
     inputSchema: {
       limit: z.number().int().min(1).max(50).default(20),
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethereumHoneypots(cfg, { limit: args.limit }));
+      }
       const limit = (args.limit as number) ?? 20;
       const version = asVersion(args.version);
 
