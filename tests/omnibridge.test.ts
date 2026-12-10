@@ -168,6 +168,20 @@ describe("omnibridge research tools", () => {
     expect(info.officialUrl).toBe("https://bridge.pulsechain.com");
     expect(info.note).toMatch(/bridge\.pulsechain\.com/);
     expect(info.ethereumRpcConfigured).toBe(false);
+    const ehex = info.knownPairs.find((row) => row.label === "eHEX");
+    expect(ehex?.phexException).toBe(true);
+    expect(ehex?.pulsechainStateFork.address).toBe(HEX_ADDRESS);
+    expect(ehex?.pulsechainBridged.address).toBe(EHEX_ADDRESS);
+    expect(ehex?.ethereum.address).toBe(HEX_ADDRESS);
+    expect(info.identityRules).toMatch(/pHEX/);
+    expect(info.knownPairs.map((row) => row.label)).toEqual([
+      "eWETH",
+      "eDAI",
+      "eUSDC",
+      "eUSDT",
+      "eWBTC",
+      "eHEX",
+    ]);
     expect(info.serverChainId).toBe(369);
     expect(info.mediators.map((row) => row.address)).toEqual(
       OMNIBRIDGE_MEDIATORS.map((row) => row.address),
@@ -248,6 +262,11 @@ describe("omnibridge research tools", () => {
     expect(weth.signing).toBe(false);
     expect(weth.relay).toBe(false);
     expect(weth.phexException).toBe(false);
+    expect(weth.identity.classification).toBe("pulsechain_bridged");
+    expect(weth.identity.pulsechainStateFork.address).toBe(FORK_WETH_ADDRESS);
+    expect(weth.identity.pulsechainBridged.address).toBe(BRIDGED_WETH_ADDRESS);
+    expect(weth.identity.signing).toBe(false);
+    expect(weth.identity.relay).toBe(false);
     expect(weth.limits?.dailyLimit).toBe("1000");
     expect(weth.limits?.executionDailyLimit).toBe("2000");
     expect(weth.limits?.minPerTx).toBe("1");
@@ -264,6 +283,11 @@ describe("omnibridge research tools", () => {
     expect(hex.pulsechain?.address).toBe(EHEX_ADDRESS);
     expect(hex.phexException).toBe(true);
     expect(hex.note).toMatch(/pHEX/);
+    expect(hex.identity.classification).toBe(
+      "ethereum_original_and_pulsechain_state_fork",
+    );
+    expect(hex.identity.phexException).toBe(true);
+    expect(hex.identity.pulsechainBridged.address).toBe(EHEX_ADDRESS);
   });
 
   it("uses the curated e* map when the mediator has no mapping", async () => {
@@ -314,6 +338,8 @@ describe("omnibridge research tools", () => {
     expect(miss.source).toBe("none");
     expect(miss.note).toMatch(/No OmniBridge mapping/);
     expect(miss.signing).toBe(false);
+    expect(miss.identity.classification).toBe("unknown");
+    expect(miss.identity.ethereumOriginal).toBeNull();
   });
 
   it("registers both tools as research reads and leaves wallet tools unsigned", () => {

@@ -160,4 +160,4 @@ Tag: **`v0.1.0`**. Wallet files under `AGENT_WALLET_DIR` remain compatible (encr
 - [docs/AGENT_GUIDANCE.md](docs/AGENT_GUIDANCE.md) — day-to-day agent workflows
 - [examples/README.md](examples/README.md) — client samples
 - [CHANGELOG.md](CHANGELOG.md) — public release history
-- [RELEASE_NOTES.md](RELEASE_NOTES.md) — v1.0.0 notes + operator publish checklist
+- [RELEASE_NOTES.md](RELEASE_NOTES.md) — public release notes

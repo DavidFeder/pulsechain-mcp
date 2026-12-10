@@ -168,8 +168,32 @@ export function ethereumPairByAddress(
   return PAIR_BY_ADDRESS.get(address.trim().toLowerCase());
 }
 
-const EP_GUIDANCE =
+export const ETHEREUM_EP_GUIDANCE =
   "e* = bridged from Ethereum onto a different PulseChain address (legitimate). p* = PulseChain state-fork copy (typically useless), except pHEX, which is the preferred HEX on PulseChain.";
+
+export const SAME_ADDRESS_DISTINCTION =
+  "The same 0x is not the same asset on PulseChain and Ethereum. The state-fork copy shares the Ethereum address. The bridged e* asset uses a different PulseChain address. pHEX is the only preferred state-fork exception.";
+
+export type CrossChainClassification =
+  | "ethereum_original_and_pulsechain_state_fork"
+  | "pulsechain_bridged"
+  | "pulsechain_state_fork"
+  | "pulsechain_native"
+  | "ambiguous"
+  | "unknown";
+
+/** Ethereum originals used when get_portfolio omits a token list on chain=ethereum. */
+export function ethereumPortfolioDefaults(): Array<{
+  address: `0x${string}`;
+  symbol: string;
+  decimals: number;
+}> {
+  return PAIRS.map((pair) => ({
+    address: pair.ethereumAddress,
+    symbol: pair.ethereumSymbol,
+    decimals: pair.decimals,
+  }));
+}
 
 /**
  * Same-address notes for one 0x. No RPC: works when only one chain, or neither,
@@ -234,13 +258,35 @@ export function compareResearchAddress(address: string): Record<string, unknown>
 
   const phex = pair?.asset === "HEX" || label?.isPhex === true;
 
+  const classification: CrossChainClassification = asOriginal
+    ? "ethereum_original_and_pulsechain_state_fork"
+    : viewingBridged || label?.origin === "bridged"
+      ? "pulsechain_bridged"
+      : label?.origin === "state_fork"
+        ? "pulsechain_state_fork"
+        : label?.origin === "pulsechain"
+          ? "pulsechain_native"
+          : "unknown";
+
   return {
     address: addr,
     mode: "cross_chain_identity",
+    classification,
     rpcUsed: false,
     researchOnly: true,
     signing: false,
     worksWithoutRpc: true,
+    asset_distinction: SAME_ADDRESS_DISTINCTION,
+    counterparts: {
+      ethereum_original: pair ? pair.ethereumAddress : null,
+      pulsechain_state_fork: pair
+        ? pair.ethereumAddress
+        : label?.origin === "state_fork"
+          ? addr
+          : null,
+      pulsechain_bridged:
+        pair?.bridgedAddress ?? (label?.origin === "bridged" ? addr : null),
+    },
     pulsechain_state_fork: stateFork,
     pulsechain_bridged: bridged,
     ethereum_original: pair
@@ -255,7 +301,7 @@ export function compareResearchAddress(address: string): Record<string, unknown>
       ? "pHEX is the preferred HEX on PulseChain (the state-fork exception). Bridged eHEX is a different address and is not the preferred HEX."
       : "p* state-fork copies are typically useless. pHEX is the only preferred exception, and it is not this address.",
     guidance: pair?.guidance ?? label?.identityNote ?? ETHEREUM_STANDARD_NOTE,
-    ep_guidance: EP_GUIDANCE,
+    ep_guidance: ETHEREUM_EP_GUIDANCE,
     standard_note: ETHEREUM_STANDARD_NOTE,
     note: ETHEREUM_RESEARCH_NOTE,
   };
@@ -333,6 +379,7 @@ export function ethereumSameAddressFields(
   if (pair) {
     base.same_address_comparison = {
       viewed_on: "ethereum",
+      classification: "ethereum_original_and_pulsechain_state_fork",
       asset: pair.asset,
       ethereum_original: pair.ethereumAddress,
       ethereum_symbol: pair.ethereumSymbol,
@@ -340,6 +387,7 @@ export function ethereumSameAddressFields(
       pulsechain_state_fork_label: pair.stateForkLabel,
       pulsechain_bridged: pair.bridgedAddress,
       pulsechain_bridged_label: pair.bridgedLabel,
+      asset_distinction: SAME_ADDRESS_DISTINCTION,
       guidance: pair.guidance,
     };
     return base;
@@ -349,6 +397,8 @@ export function ethereumSameAddressFields(
   if (label?.origin === "bridged") {
     base.same_address_comparison = {
       viewed_on: "ethereum",
+      classification: "pulsechain_bridged",
+      asset_distinction: SAME_ADDRESS_DISTINCTION,
       pulsechain_display_symbol: label.displaySymbol,
       pulsechain_origin: "bridged",
       note:
@@ -360,6 +410,8 @@ export function ethereumSameAddressFields(
   if (label?.origin === "pulsechain") {
     base.same_address_comparison = {
       viewed_on: "ethereum",
+      classification: "pulsechain_native",
+      asset_distinction: SAME_ADDRESS_DISTINCTION,
       pulsechain_display_symbol: label.displaySymbol,
       pulsechain_origin: "pulsechain",
       note: `${label.displaySymbol} is PulseChain-native. It is not an Ethereum original. e* / p* names do not apply to it.`,
@@ -369,6 +421,8 @@ export function ethereumSameAddressFields(
   if (label?.origin === "state_fork") {
     base.same_address_comparison = {
       viewed_on: "ethereum",
+      classification: "pulsechain_state_fork",
+      asset_distinction: SAME_ADDRESS_DISTINCTION,
       pulsechain_display_symbol: label.displaySymbol,
       pulsechain_origin: "state_fork",
       note:
@@ -379,6 +433,8 @@ export function ethereumSameAddressFields(
   }
   base.same_address_comparison = {
     viewed_on: "ethereum",
+    classification: "unknown",
+    asset_distinction: SAME_ADDRESS_DISTINCTION,
     note:
       "No curated pair for this address. The same 0x on PulseChain may be a state-fork PRC-20 with different economics. " +
       "Bridged assets (e*) use different addresses. p* is the state-fork copy and is typically useless, except pHEX.",

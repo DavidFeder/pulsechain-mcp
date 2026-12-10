@@ -137,9 +137,10 @@ Prefer canonical `get_*` names for chain reads; `pulsechain_*` chain tools are c
 | HEX stake state | `hex_global_state` / `hex_stakes_for_address` on **pHEX** (eHEX soft-fails). `hex_stake_summary` adds days left, ending-soon, approximate T-shares, and a labeled share-rate estimate (not an endStake payout or financial advice) |
 | PulseX buy and burn | `pulsex_buy_and_burn` reads chain 369 only. Ask: "Is PulseX buy and burn running, and how much PLSX is in the dead address?" Contract read, not financial advice. It does not call `buyAndBurn` or `convertLps` |
 | Pump.tires coin | `pump_tires_coin` reads chain 369 only. Ask: "Is this Pump.tires coin still on the curve, or has it graduated?" Read-only, meme, not financial advice. It does not create, buy, or burn a coin. The platform PUMP token is not a launched coin. Address is identity |
-| Ethereum balance or token | `get_balance` or `get_token_info` with `chain=ethereum`. Research only. No signing |
+| Ethereum balance, portfolio, or allowance | `get_balance`, `get_portfolio`, or `get_token_allowance` with `chain=ethereum`. Research only. No signing |
+| Ethereum explorer or HEX stakes | `blockscout_token_overview`, `blockscout_contract_abi`, `blockscout_address_activity`, `hex_global_state`, or `hex_stakes_for_address` with `chain=ethereum`. `hex_stake_summary` stays PulseChain pHEX |
 | Same address vs e* | `get_token_info` with `crossChain=true`. No RPC. pHEX stays the preferred HEX |
-| OmniBridge | `omnibridge_info` for mediator addresses and proxy status. `bridged_token_lookup` for an e* token or its Ethereum original. Label is **bridged via OmniBridge**. No relay or signing. PulseChain RPC is enough |
+| OmniBridge | `omnibridge_info` for mediators, proxy status, and curated bridged-versus-state-fork pairs. `bridged_token_lookup` for an e* token or its Ethereum original. Label is **bridged via OmniBridge**. No relay or signing. PulseChain RPC is enough |
 
 ### Ethereum and OmniBridge (research-only)
 
@@ -152,9 +153,11 @@ omnibridge_info
 bridged_token_lookup for 0x02DcdD04e3F455D838cd1249292C58f3B79e3C3C
 ```
 
-- Ethereum balance or ERC-20: `get_balance`, `get_token_balance`, or `get_token_info` with `chain=ethereum`.
-- Same address on both chains: `get_token_info` with `crossChain=true`. It names the state-fork copy, the bridged e* asset, and the pHEX exception. No RPC.
-- Bridge status: `omnibridge_info`. Counterpart: `bridged_token_lookup` (both addresses, label **bridged via OmniBridge**). If Ethereum RPC is not configured, the payload says so and still returns the PulseChain side.
+- Ethereum balance, portfolio, or ERC-20: `get_balance`, `get_portfolio`, `get_token_balance`, `get_token_allowance`, or `get_token_info` with `chain=ethereum`. Portfolio defaults are the Ethereum originals, not the PulseChain e* list.
+- Explorer metadata: `blockscout_token_overview`, `blockscout_contract_abi`, and `blockscout_address_activity` with `chain=ethereum` use `ETHEREUM_EXPLORER_API` (default `https://eth.blockscout.com/api`).
+- Ethereum HEX stakes: `hex_global_state` and `hex_stakes_for_address` with `chain=ethereum` read the original HEX contract (the same address as pHEX). eHEX still has no stake views. `hex_stake_summary` stays PulseChain pHEX.
+- Same address on both chains: `get_token_info` with `crossChain=true`. It names the classification, the state-fork copy, the bridged e* asset, and the pHEX exception. No RPC.
+- Bridge status: `omnibridge_info` (mediators plus curated pairs). Counterpart: `bridged_token_lookup` (both addresses, label **bridged via OmniBridge**, state-fork vs e* notes). If Ethereum RPC is not configured, the payload says so and still returns the PulseChain side. No relay and no signing.
 - Logs: `blockscout_event_logs` with `chain=ethereum` is `eth_getLogs` (max 5000 blocks, max 200 logs). `get_gas_price` with `chain=ethereum` includes a short fee history (1–10 blocks). `estimate_gas` with `chain=ethereum` does not send.
 
 `phiat_dashboard` is research-only. It reports aggregate and primary-pair market values separately, with source/timestamp labels. Liquidity reliability thresholds are critical below $10,000, high below $50,000, medium below $250,000, and low at or above $250,000.

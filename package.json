@@ -1,6 +1,6 @@
 {
   "name": "pulsechain-mcp",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "mcpName": "io.github.DavidFeder/pulsechain-mcp",
   "description": "PulseChain MCP server for AI agents and local encrypted wallets",
   "author": "David Feder",

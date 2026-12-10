@@ -8,7 +8,7 @@
  * Fail-soft on RPC / decode errors. Never invents stake state.
  */
 
-import { parseAbi, type Address } from "viem";
+import { parseAbi, type Address, type PublicClient } from "viem";
 import {
   EHEX_ADDRESS,
   HEX_ADDRESS,
@@ -152,6 +152,34 @@ function bi(v: bigint | number | string): string {
   return typeof v === "bigint" ? v.toString() : String(v);
 }
 
+/** Relabel the shared HEX address when the read is on Ethereum mainnet. */
+function presentHexOnEthereum(contract: HexContractRef): HexContractRef {
+  if (contract.kind !== "phex") return contract;
+  return {
+    ...contract,
+    label: "HEX",
+    note:
+      "Ethereum HEX at the original address. On PulseChain this same address is pHEX, the preferred HEX. " +
+      "Bridged eHEX is a different PulseChain address and has no stake views. " +
+      "p* is typically useless except pHEX. e* is bridged from Ethereum.",
+  };
+}
+
+function ethereumStakeFields(ethereum: boolean): {
+  chain?: "ethereum";
+  chainId?: 1;
+  researchOnly?: true;
+  signing?: false;
+} {
+  if (!ethereum) return {};
+  return {
+    chain: "ethereum",
+    chainId: 1,
+    researchOnly: true,
+    signing: false,
+  };
+}
+
 /**
  * Read HEX global stake state (currentDay + globals).
  * Soft-fails for eHEX (no stake interface) and on RPC/revert errors.
@@ -159,6 +187,7 @@ function bi(v: bigint | number | string): string {
 export async function getHexGlobalState(
   config: AppConfig,
   which: "phex" | "ehex" | string = "phex",
+  reader?: PublicClient,
 ): Promise<HexStakeResult<HexGlobalStateData>> {
   let contract: HexContractRef;
   try {
@@ -172,18 +201,24 @@ export async function getHexGlobalState(
     };
   }
 
+  const ethereum = reader !== undefined;
+  const viewed = ethereum ? presentHexOnEthereum(contract) : contract;
   if (!contract.supportsStaking) {
     return {
       ok: false,
       source: "hex-rpc",
-      reason: contract.note,
-      contract,
+      reason:
+        ethereum && contract.kind === "ehex"
+          ? `${contract.note} Ethereum stake reads use contract=phex (the original HEX address).`
+          : contract.note,
+      contract: viewed,
       path: "globals",
+      ...ethereumStakeFields(ethereum),
     };
   }
 
   try {
-    const client = getPublicClient(config);
+    const client = reader ?? getPublicClient(config);
     const [currentDay, globals] = await Promise.all([
       client.readContract({
         address: contract.address,
@@ -211,7 +246,8 @@ export async function getHexGlobalState(
     return {
       ok: true,
       source: "hex-rpc",
-      contract,
+      contract: viewed,
+      ...ethereumStakeFields(ethereum),
       data: {
         currentDay: bi(currentDay as bigint),
         lockedHeartsTotal: bi(g[0]),
@@ -223,9 +259,10 @@ export async function getHexGlobalState(
         latestStakeId: bi(g[6]),
         claimStats: bi(g[7]),
         heartsDecimals: 8,
-        note:
-          "On-chain HEX global state via multi-RPC. Hearts use 8 decimals. " +
-          "Not a price oracle; shareRate is protocol-internal.",
+        note: ethereum
+          ? "Ethereum HEX global stake state. Hearts use 8 decimals. The same address on PulseChain is pHEX. Not a price oracle; shareRate is protocol-internal. Research-only."
+          : "On-chain HEX global state via multi-RPC. Hearts use 8 decimals. " +
+            "Not a price oracle; shareRate is protocol-internal.",
       },
     };
   } catch (e) {
@@ -233,8 +270,9 @@ export async function getHexGlobalState(
       ok: false,
       source: "hex-rpc",
       reason: e instanceof Error ? e.message : String(e),
-      contract,
+      contract: viewed,
       path: "currentDay+globals",
+      ...ethereumStakeFields(ethereum),
     };
   }
 }
@@ -250,6 +288,8 @@ export async function getHexStakesForAddress(
     contract?: "phex" | "ehex" | string;
     /** Max stakes to return (default 25, max 100). */
     limit?: number;
+    /** When set, the read uses this client (Ethereum research) instead of PulseChain RPC. */
+    reader?: PublicClient;
   } = {},
 ): Promise<HexStakeResult<HexStakesForAddressData>> {
   if (!ADDR_RE.test(stakerAddr)) {
@@ -273,13 +313,19 @@ export async function getHexStakesForAddress(
     };
   }
 
+  const ethereum = options.reader !== undefined;
+  const viewed = ethereum ? presentHexOnEthereum(contract) : contract;
   if (!contract.supportsStaking) {
     return {
       ok: false,
       source: "hex-rpc",
-      reason: contract.note,
-      contract,
+      reason:
+        ethereum && contract.kind === "ehex"
+          ? `${contract.note} Ethereum stake reads use contract=phex (the original HEX address).`
+          : contract.note,
+      contract: viewed,
       path: "stakeLists",
+      ...ethereumStakeFields(ethereum),
     };
   }
 
@@ -287,7 +333,7 @@ export async function getHexStakesForAddress(
   const limit = Math.min(Math.max(options.limit ?? 25, 1), 100);
 
   try {
-    const client = getPublicClient(config);
+    const client = options.reader ?? getPublicClient(config);
     const countRaw = (await client.readContract({
       address: contract.address,
       abi: HEX_STAKE_ABI,
@@ -330,16 +376,18 @@ export async function getHexStakesForAddress(
     return {
       ok: true,
       source: "hex-rpc",
-      contract,
+      contract: viewed,
+      ...ethereumStakeFields(ethereum),
       data: {
         staker,
         stakeCount: bi(countRaw),
         stakes,
         truncated: count > limit,
         heartsDecimals: 8,
-        note:
-          "On-chain HEX stakeLists via multi-RPC. stakedHearts are Hearts (8 decimals). " +
-          "stillLocked=true when unlockedDay is 0. Not a price oracle.",
+        note: ethereum
+          ? "Ethereum HEX stakeLists. stakedHearts are Hearts (8 decimals). The same address on PulseChain is pHEX. stillLocked=true when unlockedDay is 0. Research-only. Not a price oracle."
+          : "On-chain HEX stakeLists via multi-RPC. stakedHearts are Hearts (8 decimals). " +
+            "stillLocked=true when unlockedDay is 0. Not a price oracle.",
       },
     };
   } catch (e) {
@@ -347,8 +395,9 @@ export async function getHexStakesForAddress(
       ok: false,
       source: "hex-rpc",
       reason: e instanceof Error ? e.message : String(e),
-      contract,
+      contract: viewed,
       path: "stakeCount+stakeLists",
+      ...ethereumStakeFields(ethereum),
     };
   }
 }

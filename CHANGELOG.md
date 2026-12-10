@@ -4,16 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.2.1] - 2026-12-10
+Optional `chain=ethereum` now also covers `get_portfolio`, `get_token_allowance`, `blockscout_token_overview`, `blockscout_contract_abi`, `blockscout_address_activity`, `hex_global_state`, and `hex_stakes_for_address`. Calls that omit `chain` stay on PulseChain. `omnibridge_info` lists curated bridged-versus-state-fork pairs. `bridged_token_lookup` and `get_token_info` `crossChain=true` name the Ethereum original, the same-address state-fork copy, and the bridged e* asset, including the pHEX exception. No signing, relay, or transaction construction. With no `ETHEREUM_*` variables set, the tool list and health output stay PulseChain-only.
 
 ## [1.2.0] - 2026-12-09
 Optional Ethereum mainnet research reads via `chain=ethereum` on balance, token, contract, block, transaction, gas, `estimate_gas`, and `blockscout_event_logs` (`eth_getLogs`, 5000-block cap). `read_contract` can batch up to 20 Ethereum calls through Multicall3. `get_token_info` `crossChain=true` compares a PulseChain state-fork copy, the Ethereum original, and the bridged e* asset, including pHEX, with no RPC. Research-only `omnibridge_info` and `bridged_token_lookup` read the official bridge.pulsechain.com mediators. No Ethereum or bridge signing or relay. Health includes Ethereum only when an `ETHEREUM_*` variable is set. PulseChain defaults stay the same when `chain` is omitted and `ETHEREUM_*` is unset.
 
 ## [1.1.0] - 2026-12-09
-
 Publish-readiness housekeeping. No tool or wallet behavior change. npm metadata and `server.json` for the MCP registry, `npx -y pulsechain-mcp` install docs, explorer links follow `PULSECHAIN_EXPLORER_API`, and the `ws` high pulled in through viem is resolved.
 
 ## [1.0.15] - 2026-11-29
-
 Removed offline g4mm4 execution and beacon endpoints (`rpc-pulsechain.g4mm4.io`, `rpc-testnet-pulsechain.g4mm4.io`). Default mainnet failover starts with official `https://rpc.pulsechain.com`, then canonical PublicNode, the legacy PublicNode host, and PulseChainStats. Testnet defaults to `https://rpc.v4.testnet.pulsechain.com`.
 
 ## [1.0.14] - 2026-11-28 — MCP TypeScript SDK **2.4.0** (node **2.1.2**). Protocol stays dual-era `2026-07-28` + `2025-11-25`.

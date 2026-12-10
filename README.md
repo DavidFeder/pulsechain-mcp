@@ -96,11 +96,11 @@ Defaults are enough for mainnet research. Add only the variables you need to the
 
 ### Ethereum research (optional)
 
-Reads only. No signing, quotes, or wallet actions on Ethereum. Leave these unset and PulseChain stays the only chain the defaults touch. Pass `"chain": "ethereum"` on `get_balance`, `get_token_balance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction`, `get_transaction_history`, `get_token_transfers`, `get_gas_price`, `estimate_gas`, and `blockscout_event_logs`. `get_token_info` with `"crossChain": true` compares the same address without an RPC.
+Reads only. No signing, quotes, or wallet actions on Ethereum. Leave these unset and PulseChain stays the only chain the defaults touch. Pass `"chain": "ethereum"` on `get_balance`, `get_portfolio`, `get_token_balance`, `get_token_allowance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction`, `get_transaction_history`, `get_token_transfers`, `get_gas_price`, `estimate_gas`, `blockscout_token_overview`, `blockscout_contract_abi`, `blockscout_address_activity`, `blockscout_event_logs`, `hex_global_state`, and `hex_stakes_for_address`. `get_token_info` with `"crossChain": true` compares the same address without an RPC. Omit `chain` and the call stays on PulseChain.
 
-Example prompts: `get_balance` for `0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045` with `chain` `ethereum`. `get_token_info` for `0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39` with `crossChain` true (pHEX vs eHEX). `omnibridge_info`. `bridged_token_lookup` for `0x02DcdD04e3F455D838cd1249292C58f3B79e3C3C`. `blockscout_event_logs` with `chain` `ethereum` and a tight `fromBlock` / `toBlock` (max 5000 blocks).
+Example prompts: `get_balance` for `0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045` with `chain` `ethereum`. `get_portfolio` for that address with `chain` `ethereum`. `get_token_info` for `0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39` with `crossChain` true (pHEX vs eHEX). `omnibridge_info`. `bridged_token_lookup` for `0x02DcdD04e3F455D838cd1249292C58f3B79e3C3C`. `hex_global_state` with `chain` `ethereum`.
 
-`omnibridge_info` and `bridged_token_lookup` read the official bridge.pulsechain.com mediators. They are research-only (no relay or signing) and work with PulseChain RPC alone. Ethereum mediator live fields appear only when `ETHEREUM_RPC_URLS` or `ETHEREUM_RPC_URL` is set.
+`omnibridge_info` lists the official bridge.pulsechain.com mediators and the curated bridged-versus-state-fork pairs. `bridged_token_lookup` returns both addresses, the label **bridged via OmniBridge**, and identity notes (same-address state-fork copy vs e*, including the pHEX exception). They do not relay or sign, and they work with PulseChain RPC alone. Ethereum mediator live fields appear only when `ETHEREUM_RPC_URLS` or `ETHEREUM_RPC_URL` is set.
 
 | Variable | What it does |
 | --- | --- |

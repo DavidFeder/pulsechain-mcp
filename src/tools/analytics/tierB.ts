@@ -14,6 +14,9 @@ import {
   getHexGlobalState,
   getHexStakesForAddress,
 } from "../../data/hexStake.js";
+import { getVerifiedEthereumClient } from "../../data/rpc.js";
+import { parseResearchChain } from "../../data/researchChain.js";
+import { researchChainField } from "../researchChainField.js";
 import {
   getHexStakeSummary,
   HEX_STAKE_SUMMARY_TOOL_DESCRIPTION,
@@ -133,7 +136,8 @@ export function registerTierBTools(
       "On-chain HEX global stake state (currentDay, shareRate, lockedHeartsTotal, …) " +
       "via multi-RPC. Default contract=phex (state-fork stakeable HEX). " +
       "eHEX is bridged ERC-20 only — soft-fails with clear note. source=hex-rpc. " +
-      "Not a price oracle. Read-only; never starts/ends stakes.",
+      "Not a price oracle. Read-only; never starts/ends stakes. " +
+      "Optional chain=ethereum reads original HEX stakes at the same address (research-only, no signing). hex_stake_summary stays PulseChain pHEX only.",
     category: "analytics",
     inputSchema: {
       contract: z
@@ -142,12 +146,28 @@ export function registerTierBTools(
         .max(66)
         .default("phex")
         .describe('phex | ehex | 0x address (default "phex")'),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
-      const result = await getHexGlobalState(
-        cfg,
-        (args.contract as string | undefined) ?? "phex",
-      );
+      const which = (args.contract as string | undefined) ?? "phex";
+      if (parseResearchChain(args.chain) === "ethereum") {
+        try {
+          const reader = await getVerifiedEthereumClient(cfg);
+          return ok(await getHexGlobalState(cfg, which, reader));
+        } catch (err) {
+          return ok({
+            ok: false,
+            source: "hex-rpc",
+            chain: "ethereum",
+            chainId: 1,
+            researchOnly: true,
+            signing: false,
+            reason: err instanceof Error ? err.message : String(err),
+            path: "ethereum-client",
+          });
+        }
+      }
+      const result = await getHexGlobalState(cfg, which);
       return ok(result);
     },
   });
@@ -158,7 +178,8 @@ export function registerTierBTools(
     description:
       "List on-chain HEX stakes for a staker address (stakeCount + stakeLists). " +
       "Default contract=phex. eHEX soft-fails (no stake interface). Hearts use 8 decimals. " +
-      "source=hex-rpc. Advisory only — no price; no stake write. Fail-soft on RPC errors.",
+      "source=hex-rpc. Advisory only — no price; no stake write. Fail-soft on RPC errors. " +
+      "Optional chain=ethereum reads original HEX stakes at the same address (research-only, no signing).",
     category: "analytics",
     inputSchema: {
       staker: addressSchema.describe("Staker EOA/contract address"),
@@ -175,11 +196,37 @@ export function registerTierBTools(
         .max(100)
         .default(25)
         .describe("Max stakes to return (default 25)"),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      const contract = (args.contract as string | undefined) ?? "phex";
+      const limit = (args.limit as number | undefined) ?? 25;
+      if (parseResearchChain(args.chain) === "ethereum") {
+        try {
+          const reader = await getVerifiedEthereumClient(cfg);
+          return ok(
+            await getHexStakesForAddress(cfg, String(args.staker), {
+              contract,
+              limit,
+              reader,
+            }),
+          );
+        } catch (err) {
+          return ok({
+            ok: false,
+            source: "hex-rpc",
+            chain: "ethereum",
+            chainId: 1,
+            researchOnly: true,
+            signing: false,
+            reason: err instanceof Error ? err.message : String(err),
+            path: "ethereum-client",
+          });
+        }
+      }
       const result = await getHexStakesForAddress(cfg, String(args.staker), {
-        contract: (args.contract as string | undefined) ?? "phex",
-        limit: (args.limit as number | undefined) ?? 25,
+        contract,
+        limit,
       });
       return ok(result);
     },

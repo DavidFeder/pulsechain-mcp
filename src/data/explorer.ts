@@ -207,6 +207,7 @@ export async function getAccountInternalTxs(
   page = 1,
   offset = 10,
   sort: "asc" | "desc" = "desc",
+  read?: ExplorerGetOptions,
 ): Promise<unknown> {
   const addr = assertAddress(address);
   return explorerGet(config, {
@@ -218,7 +219,7 @@ export async function getAccountInternalTxs(
     page,
     offset,
     sort,
-  });
+  }, read);
 }
 
 /**
@@ -292,6 +293,7 @@ export async function getTokenHoldersModule(
   contractAddress: string,
   page = 1,
   offset = 50,
+  read?: ExplorerGetOptions,
 ): Promise<unknown> {
   const addr = assertAddress(contractAddress);
   return explorerGet(config, {
@@ -300,7 +302,7 @@ export async function getTokenHoldersModule(
     contractaddress: addr,
     page,
     offset,
-  });
+  }, read);
 }
 
 export async function getTokenSupply(
@@ -405,6 +407,7 @@ export interface ContractSourceResult {
 export async function getContractSourceCode(
   config: AppConfig,
   address: string,
+  read?: ExplorerGetOptions,
 ): Promise<ContractSourceResult[]> {
   const addr = assertAddress(address);
   const result = await explorerGet<ContractSourceResult[] | ContractSourceResult>(
@@ -414,6 +417,7 @@ export async function getContractSourceCode(
       action: "getsourcecode",
       address: addr,
     },
+    read,
   );
   if (Array.isArray(result)) return result;
   if (result && typeof result === "object") return [result];
@@ -423,13 +427,14 @@ export async function getContractSourceCode(
 export async function getContractAbi(
   config: AppConfig,
   address: string,
+  read?: ExplorerGetOptions,
 ): Promise<string> {
   const addr = assertAddress(address);
   const result = await explorerGet<string>(config, {
     module: "contract",
     action: "getabi",
     address: addr,
-  });
+  }, read);
   return typeof result === "string" ? result : JSON.stringify(result ?? "");
 }
 
@@ -438,13 +443,13 @@ export async function getContractAbi(
 // v2 root is derived from config.explorerApi (…/api → …/api/v2).
 // ---------------------------------------------------------------------------
 
-function explorerV2Base(config: AppConfig): string {
-  // config.explorerApi is typically .../api — strip trailing /api for v2 root
-  const api = config.explorerApi.replace(/\/+$/, "");
-  if (api.endsWith("/api")) {
-    return api.slice(0, -4);
+function explorerV2Base(api: string): string {
+  // API base is typically .../api — strip trailing /api for the v2 root
+  const trimmed = api.replace(/\/+$/, "");
+  if (trimmed.endsWith("/api")) {
+    return trimmed.slice(0, -4);
   }
-  return api;
+  return trimmed;
 }
 
 export async function explorerV2Get<T = unknown>(
@@ -454,11 +459,16 @@ export async function explorerV2Get<T = unknown>(
   options: ExplorerGetOptions = {},
 ): Promise<T> {
   const timeoutMs = options.timeoutMs ?? config.httpTimeoutMs;
-  const base = explorerV2Base(config);
+  const api = options.explorerApi ?? config.explorerApi;
+  const envVar = options.explorerEnvVar ?? "PULSECHAIN_EXPLORER_API";
+  const base = explorerV2Base(api);
   const url = new URL(`${base}/api/v2${path.startsWith("/") ? path : `/${path}`}`);
   for (const [key, value] of Object.entries(query)) {
     if (value === undefined || value === null || value === "") continue;
     url.searchParams.set(key, String(value));
+  }
+  if (options.apiKey && !url.searchParams.has("apikey")) {
+    url.searchParams.set("apikey", options.apiKey);
   }
 
   try {
@@ -469,9 +479,10 @@ export async function explorerV2Get<T = unknown>(
     );
     if (!res.ok) {
       throw explorerFailure(
-        config.explorerApi,
+        api,
         `HTTP ${res.status} for BlockScout v2 ${path}`,
         res.status,
+        envVar,
       );
     }
     return (await res.json()) as T;
@@ -482,8 +493,10 @@ export async function explorerV2Get<T = unknown>(
       throw new TimeoutError("explorer API v2", timeoutMs);
     }
     throw explorerFailure(
-      config.explorerApi,
+      api,
       err instanceof Error ? err.message : "Explorer v2 request failed",
+      undefined,
+      envVar,
     );
   }
 }
@@ -509,21 +522,25 @@ export interface TokenHolderItem {
 export async function getTokenHolders(
   config: AppConfig,
   contractAddress: string,
-  options: { limit?: number } = {},
+  options: { limit?: number } & ExplorerGetOptions = {},
 ): Promise<{
   items: TokenHolderItem[];
   next_page_params?: unknown;
 }> {
   const addr = assertAddress(contractAddress);
   // BlockScout v2 returns ~50 by default; items_count is soft
-  return explorerV2Get(config, `/tokens/${addr}/holders`, {
-    items_count: options.limit ?? 50,
-  });
+  return explorerV2Get(
+    config,
+    `/tokens/${addr}/holders`,
+    { items_count: options.limit ?? 50 },
+    options,
+  );
 }
 
 export async function getTokenInfoV2(
   config: AppConfig,
   contractAddress: string,
+  read?: ExplorerGetOptions,
 ): Promise<{
   address: string;
   name?: string;
@@ -537,7 +554,7 @@ export async function getTokenInfoV2(
   icon_url?: string | null;
 }> {
   const addr = assertAddress(contractAddress);
-  return explorerV2Get(config, `/tokens/${addr}`);
+  return explorerV2Get(config, `/tokens/${addr}`, {}, read);
 }
 
 // ---------------------------------------------------------------------------
@@ -604,7 +621,7 @@ export interface TokenOverviewData {
 export async function getTokenOverviewSoft(
   config: AppConfig,
   contractAddress: string,
-  options: { holderLimit?: number } = {},
+  options: { holderLimit?: number } & ExplorerGetOptions = {},
 ): Promise<ExplorerSoftResult<TokenOverviewData>> {
   const addr = assertAddress(contractAddress);
   const warnings: string[] = [];
@@ -620,7 +637,7 @@ export async function getTokenOverviewSoft(
   const topHolders: Array<{ address: string; value: string }> = [];
 
   try {
-    const info = await getTokenInfo(config, addr);
+    const info = await getTokenInfo(config, addr, options);
     if (info && typeof info === "object") {
       const rec = info as Record<string, unknown>;
       name = typeof rec.name === "string" ? rec.name : name;
@@ -647,7 +664,7 @@ export async function getTokenOverviewSoft(
   }
 
   try {
-    const v2 = await getTokenInfoV2(config, addr);
+    const v2 = await getTokenInfoV2(config, addr, options);
     if (v2) {
       name = v2.name ?? name;
       symbol = v2.symbol ?? symbol;
@@ -666,7 +683,10 @@ export async function getTokenOverviewSoft(
 
   const holderLimit = Math.min(Math.max(options.holderLimit ?? 10, 1), 50);
   try {
-    const holders = await getTokenHolders(config, addr, { limit: holderLimit });
+    const holders = await getTokenHolders(config, addr, {
+      limit: holderLimit,
+      ...options,
+    });
     if (holders?.items?.length) {
       for (const h of holders.items.slice(0, holderLimit)) {
         const a = h.address?.hash;
@@ -678,7 +698,7 @@ export async function getTokenOverviewSoft(
     warnings.push(`getTokenHolders: ${errMsg(err)}`);
     // Fallback: module API
     try {
-      const mod = await getTokenHoldersModule(config, addr, 1, holderLimit);
+      const mod = await getTokenHoldersModule(config, addr, 1, holderLimit, options);
       if (Array.isArray(mod)) {
         for (const row of mod.slice(0, holderLimit)) {
           if (row && typeof row === "object") {
@@ -729,7 +749,7 @@ export async function getTokenOverviewSoft(
       topHolders,
       sourcesUsed,
       note:
-        `BlockScout public explorer data (${explorerUiHost(config.explorerApi)}). ` +
+        `BlockScout public explorer data (${explorerUiHost(options.explorerApi ?? config.explorerApi)}). ` +
         "Holder lists and counters can lag; not a price oracle.",
     },
   };
@@ -756,6 +776,7 @@ export interface ContractAbiData {
 export async function getContractAbiSoft(
   config: AppConfig,
   address: string,
+  read?: ExplorerGetOptions,
 ): Promise<ExplorerSoftResult<ContractAbiData>> {
   const addr = assertAddress(address);
   const warnings: string[] = [];
@@ -768,7 +789,7 @@ export async function getContractAbiSoft(
   let implementation: string | null = null;
 
   try {
-    abiRaw = await getContractAbi(config, addr);
+    abiRaw = await getContractAbi(config, addr, read);
     if (abiRaw && abiRaw !== "Contract source code not verified") {
       sourcesUsed.push("explorer_getabi");
     } else {
@@ -780,7 +801,7 @@ export async function getContractAbiSoft(
   }
 
   try {
-    const src = await getContractSourceCode(config, addr);
+    const src = await getContractSourceCode(config, addr, read);
     const first = src[0];
     if (first) {
       sourcesUsed.push("explorer_getsourcecode");
@@ -858,7 +879,7 @@ export async function getAddressActivitySoft(
     offset?: number;
     contractAddress?: string;
     includeInternal?: boolean;
-  } = {},
+  } & ExplorerGetOptions = {},
 ): Promise<ExplorerSoftResult<AddressActivityData>> {
   const addr = assertAddress(address);
   const page = options.page ?? 1;
@@ -873,6 +894,10 @@ export async function getAddressActivitySoft(
       contractAddress: options.contractAddress,
       page,
       offset,
+      explorerApi: options.explorerApi,
+      apiKey: options.apiKey,
+      explorerEnvVar: options.explorerEnvVar,
+      timeoutMs: options.timeoutMs,
     });
     tokenTransfers = Array.isArray(transfers) ? transfers : [];
     sourcesUsed.push("explorer_tokentx");
@@ -888,6 +913,7 @@ export async function getAddressActivitySoft(
         page,
         offset,
         "desc",
+        options,
       );
       internalTxs = Array.isArray(internal) ? internal : [];
       sourcesUsed.push("explorer_txlistinternal");
