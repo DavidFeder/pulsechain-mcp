@@ -52,3 +52,6 @@ PULSEX_SUBGRAPH_V2 = "https://graph.pulsechain.com/subgraphs/name/pulsechain/pul
 HTTP_TIMEOUT_MS = "30000"
 AGENT_WALLET_ENABLED = "false"
 LOG_LEVEL = "info"
+# Ethereum research only. Omit both lines and health stays PulseChain-only. No signing.
+ETHEREUM_RPC_URLS = "https://ethereum-rpc.publicnode.com,https://ethereum.publicnode.com"
+ETHEREUM_EXPLORER_API = "https://eth.blockscout.com/api"

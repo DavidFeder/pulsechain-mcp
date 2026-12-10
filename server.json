@@ -50,7 +50,7 @@
         },
         {
           "name": "ETHEREUM_RPC_URLS",
-          "description": "Comma- or newline-separated Ethereum mainnet JSON-RPC URLs, tried in order, for chain=ethereum research reads only. Unset uses https://ethereum-rpc.publicnode.com then https://ethereum.publicnode.com when an Ethereum read is made. Does not change PulseChain RPC resolution. No signing."
+          "description": "Comma- or newline-separated Ethereum mainnet JSON-RPC URLs, tried in order, for chain=ethereum research reads only. Unset uses https://ethereum-rpc.publicnode.com then https://ethereum.publicnode.com when an Ethereum read is made. Setting any ETHEREUM_* variable adds an ethereum section to get_rpc_health. Does not change PulseChain RPC resolution. No signing."
         },
         {
           "name": "ETHEREUM_RPC_URL",

@@ -178,15 +178,7 @@ export async function getVerifiedEthereumClient(
     ethVerifiedKey = undefined;
   }
   if (ethVerifiedKey !== key) {
-    let live: number;
-    try {
-      live = await ethClient.getChainId();
-    } catch (err) {
-      throw rpcErrorForChain(
-        "ethereum",
-        err instanceof Error ? err.message : String(err),
-      );
-    }
+    const live = await ethClient.getChainId();
     if (live !== ETHEREUM_CHAIN_ID) {
       throw rpcErrorForChain(
         "ethereum",

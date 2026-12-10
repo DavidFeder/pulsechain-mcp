@@ -82,7 +82,9 @@ Resource: `pulsechain://tokens/core` embeds dual-DAI and token-origin guidance.
 
 ## Same address on Ethereum (optional research)
 
-`chain=ethereum` on `get_balance`, `get_token_balance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction_history`, and `get_token_transfers` reads Ethereum mainnet (chain 1). It does not sign. PulseChain calls that omit `chain` are unchanged, including symbol rules below.
+`chain=ethereum` on `get_balance`, `get_token_balance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction`, `get_transaction_history`, `get_token_transfers`, `get_gas_price`, `estimate_gas`, and `blockscout_event_logs` reads Ethereum mainnet (chain 1). It does not sign. PulseChain calls that omit `chain` are unchanged, including symbol rules below.
+
+`get_token_info` with `crossChain=true` is the compare-address lookup. It reports the PulseChain state-fork copy, any known bridged e* counterpart, and the pHEX preferred-HEX exception. It does not call an RPC, so it still works when only one chain is configured. Example: `get_token_info` for `0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39` with `crossChain` true.
 
 When both chains are in play, the same `0x` is not the same asset:
 

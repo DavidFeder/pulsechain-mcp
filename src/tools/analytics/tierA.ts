@@ -33,10 +33,13 @@ import {
   type SwitchQuoteData,
 } from "../../data/switch.js";
 import { explorerUiHost, tokenLabelFields } from "../../constants.js";
+import { parseResearchChain } from "../../data/researchChain.js";
 import { mainnetOnlyAggregatorWarnings } from "../../data/rpc.js";
 import type { AppConfig } from "../../types.js";
 import { ok } from "../../utils/result.js";
 import { registerTool } from "../define.js";
+import { ethGetLogs } from "../chain/ethereumReads.js";
+import { researchChainField } from "../researchChainField.js";
 
 const addressSchema = z
   .string()
@@ -149,17 +152,39 @@ export function registerTierATools(
       "Query event logs via BlockScout explorer API (address/topics/blocks) with " +
       "fail-soft envelope (source=blockscout). Prefer tight block ranges — wide " +
       "scans may time out or soft-fail upstream. When the returned row count hits " +
-      "offset, truncated=true with a window object; this is not full history.",
+      "offset, truncated=true with a window object; this is not full history. " +
+      "Optional chain=ethereum runs eth_getLogs (max 5000 blocks, max 200 logs, research-only, no signing). " +
+      "This is the get_logs surface. PulseChain calls that omit chain stay on the explorer.",
     category: "analytics",
     inputSchema: {
       address: addressSchema.optional(),
       fromBlock: z.union([z.number(), z.string()]).optional(),
       toBlock: z.union([z.number(), z.string()]).optional(),
       topic0: z.string().optional(),
+      topics: z
+        .array(z.union([z.string(), z.null()]))
+        .max(4)
+        .optional()
+        .describe(
+          "Ethereum eth_getLogs topics (max 4). PulseChain still uses topic0.",
+        ),
       page: z.number().int().min(1).default(1),
       offset: z.number().int().min(1).max(200).default(50),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethGetLogs(cfg, {
+            address: args.address as string | undefined,
+            topics: args.topics,
+            topic0: args.topic0 as string | undefined,
+            fromBlock: args.fromBlock as number | string | undefined,
+            toBlock: args.toBlock as number | string | undefined,
+            limit: (args.offset as number | undefined) ?? 50,
+          }),
+        );
+      }
       const result = await getLogsSoft(cfg, {
         address: args.address as string | undefined,
         fromBlock: args.fromBlock as number | string | undefined,

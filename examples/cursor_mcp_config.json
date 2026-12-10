@@ -10,7 +10,9 @@
         "PULSEX_SUBGRAPH_V2": "https://graph.pulsechain.com/subgraphs/name/pulsechain/pulsexv2",
         "HTTP_TIMEOUT_MS": "30000",
         "AGENT_WALLET_ENABLED": "false",
-        "LOG_LEVEL": "info"
+        "LOG_LEVEL": "info",
+        "ETHEREUM_RPC_URLS": "https://ethereum-rpc.publicnode.com,https://ethereum.publicnode.com",
+        "ETHEREUM_EXPLORER_API": "https://eth.blockscout.com/api"
       }
     }
   }

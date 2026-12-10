@@ -45,13 +45,27 @@ function explorerFailure(
   status?: number,
   explorerEnvVar = "PULSECHAIN_EXPLORER_API",
 ): ExplorerError {
+  const ethereum = explorerEnvVar === "ETHEREUM_EXPLORER_API";
+  const transient =
+    ethereum &&
+    /timeout|timed out|fetch failed|network|econn|enotfound|429|502|503|504/i.test(
+      message,
+    );
+  const lead = !ethereum
+    ? ""
+    : status === 401 || status === 403
+      ? "Ethereum explorer rejected the request (ETHEREUM_EXPLORER_API_KEY may be required; the default Blockscout host does not). "
+      : transient
+        ? "Ethereum explorer transient failure. "
+        : "Ethereum explorer request failed. ";
   const extra =
+    ethereum &&
     (status === 401 || status === 403) &&
-    explorerEnvVar === "ETHEREUM_EXPLORER_API"
+    !lead.includes("ETHEREUM_EXPLORER_API_KEY")
       ? " This host may require ETHEREUM_EXPLORER_API_KEY."
       : "";
   return new ExplorerError(
-    `${message}${extra}`,
+    `${lead}${message}${extra}`,
     status,
     base,
     explorerEnvVar,

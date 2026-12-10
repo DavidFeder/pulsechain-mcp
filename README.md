@@ -95,7 +95,9 @@ Defaults are enough for mainnet research. Add only the variables you need to the
 
 ### Ethereum research (optional)
 
-Reads only. No signing, quotes, or wallet actions on Ethereum. Leave these unset and PulseChain stays the only chain the defaults touch. Pass `"chain": "ethereum"` on `get_balance`, `get_token_balance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction_history`, and `get_token_transfers`.
+Reads only. No signing, quotes, or wallet actions on Ethereum. Leave these unset and PulseChain stays the only chain the defaults touch. Pass `"chain": "ethereum"` on `get_balance`, `get_token_balance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction`, `get_transaction_history`, `get_token_transfers`, `get_gas_price`, `estimate_gas`, and `blockscout_event_logs`. `get_token_info` with `"crossChain": true` compares the same address without an RPC.
+
+Example prompts: `get_balance` for `0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045` with `chain` `ethereum`. `get_token_info` for `0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39` with `crossChain` true (pHEX vs eHEX). `blockscout_event_logs` with `chain` `ethereum` and a tight `fromBlock` / `toBlock`.
 
 | Variable | What it does |
 | --- | --- |

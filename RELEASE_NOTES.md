@@ -2,7 +2,7 @@
 
 ## What shipped (1.2.0)
 
-- Optional Ethereum mainnet research reads on existing tools (`chain=ethereum`): native balance, ERC-20 balance and metadata, `eth_call`, blocks, and explorer history. No Ethereum signing.
+- Optional Ethereum mainnet research reads on existing tools (`chain=ethereum`): native balance, ERC-20 balance and metadata, `eth_call`, blocks, explorer history, transactions, gas and fee history, `eth_estimateGas`, and `eth_getLogs` (`blockscout_event_logs`). `read_contract` can batch up to 20 Ethereum calls through Multicall3. `get_token_info` `crossChain=true` is the no-RPC same-address comparison (state-fork, bridged e*, pHEX exception). No Ethereum signing.
 - Public defaults when those env vars are unset: `https://ethereum-rpc.publicnode.com` (fallback `https://ethereum.publicnode.com`) and `https://eth.blockscout.com/api` (no key).
 - PulseChain defaults, tool names, and the wallet are unchanged.
 

@@ -181,6 +181,26 @@ export interface HealthStatus {
    * subgraph URLs still use the shipped mainnet defaults.
    */
   networkMismatch?: NetworkMismatchInfo;
+  /**
+   * Present only when an `ETHEREUM_*` variable is set. Omitted otherwise so
+   * the default health payload stays PulseChain-only.
+   */
+  ethereum?: EthereumHealthSection;
+}
+
+/** Research-only Ethereum RPC section. No secrets and no signing. */
+export interface EthereumHealthSection {
+  researchOnly: true;
+  signing: false;
+  chainId: 1;
+  nativeSymbol: "ETH";
+  usingPublicRpcDefaults: boolean;
+  rpcUrls: string[];
+  primaryRpcUrl: string;
+  activeRpcUrl: string | null;
+  explorerApi: string;
+  endpoints: RpcEndpointStatus[];
+  summary: Record<RpcHealthStatus, number>;
 }
 
 /** Loud testnet-vs-mainnet-default explorer/subgraph mismatch (omit when absent). */

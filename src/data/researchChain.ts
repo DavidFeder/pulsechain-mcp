@@ -168,6 +168,99 @@ export function ethereumPairByAddress(
   return PAIR_BY_ADDRESS.get(address.trim().toLowerCase());
 }
 
+const EP_GUIDANCE =
+  "e* = bridged from Ethereum onto a different PulseChain address (legitimate). p* = PulseChain state-fork copy (typically useless), except pHEX, which is the preferred HEX on PulseChain.";
+
+/**
+ * Same-address notes for one 0x. No RPC: works when only one chain, or neither,
+ * is configured. PulseChain `tokenLabelFields` output is not used as this payload.
+ */
+export function compareResearchAddress(address: string): Record<string, unknown> {
+  const addr = assertAddress(address);
+  const asOriginal = ethereumPairByAddress(addr);
+  const asBridged = PAIRS.find(
+    (pair) => pair.bridgedAddress?.toLowerCase() === addr.toLowerCase(),
+  );
+  const pair = asOriginal ?? asBridged;
+  const label = getTokenIdentityLabel(addr);
+  const viewingBridged = Boolean(asBridged && !asOriginal);
+
+  let stateFork: Record<string, unknown>;
+  if (pair) {
+    stateFork = {
+      address: pair.ethereumAddress,
+      label: pair.stateForkLabel,
+      sameAddressAsEthereumOriginal: true,
+      note: "The PulseChain state-fork copy is this Ethereum address with different economics.",
+    };
+  } else if (label?.origin === "pulsechain") {
+    stateFork = {
+      address: addr,
+      label: label.displaySymbol,
+      sameAddressAsEthereumOriginal: false,
+      note: `${label.displaySymbol} is PulseChain-native. It is not an Ethereum original and not a state-fork copy.`,
+    };
+  } else if (label?.origin === "state_fork") {
+    stateFork = {
+      address: addr,
+      label: label.displaySymbol,
+      sameAddressAsEthereumOriginal: true,
+      note: `${label.displaySymbol} is the PulseChain name for the state-fork copy of this address.`,
+    };
+  } else {
+    stateFork = {
+      address: addr,
+      label: "unknown",
+      sameAddressAsEthereumOriginal: false,
+      note: "No curated state-fork label. The same 0x on PulseChain may still be a fork copy if the contract existed at the fork.",
+    };
+  }
+
+  const bridged = pair?.bridgedAddress
+    ? {
+        address: pair.bridgedAddress,
+        label: pair.bridgedLabel,
+        note: viewingBridged
+          ? "This address is the PulseChain bridged contract, not the Ethereum original."
+          : "Bridged e* (or the bridged stable) lives at a different PulseChain address.",
+      }
+    : label?.origin === "bridged"
+      ? {
+          address: addr,
+          label: label.displaySymbol,
+          note: "This address is a PulseChain bridge contract. The Ethereum original, if any, is a different deployment.",
+        }
+      : null;
+
+  const phex = pair?.asset === "HEX" || label?.isPhex === true;
+
+  return {
+    address: addr,
+    mode: "cross_chain_identity",
+    rpcUsed: false,
+    researchOnly: true,
+    signing: false,
+    worksWithoutRpc: true,
+    pulsechain_state_fork: stateFork,
+    pulsechain_bridged: bridged,
+    ethereum_original: pair
+      ? {
+          address: pair.ethereumAddress,
+          symbol: pair.ethereumSymbol,
+          asset: pair.asset,
+        }
+      : null,
+    phex_exception: phex,
+    phex_note: phex
+      ? "pHEX is the preferred HEX on PulseChain (the state-fork exception). Bridged eHEX is a different address and is not the preferred HEX."
+      : "p* state-fork copies are typically useless. pHEX is the only preferred exception, and it is not this address.",
+    guidance: pair?.guidance ?? label?.identityNote ?? ETHEREUM_STANDARD_NOTE,
+    ep_guidance: EP_GUIDANCE,
+    standard_note: ETHEREUM_STANDARD_NOTE,
+    note: ETHEREUM_RESEARCH_NOTE,
+  };
+}
+
 /**
  * Resolve an Ethereum token argument.
  * Addresses pass through. DAI, HEX, USDC, USDT, WETH, and WBTC are the

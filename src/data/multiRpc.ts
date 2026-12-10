@@ -337,24 +337,34 @@ export async function probeRpcEndpoints(options: {
   timeoutMs?: number;
   /** Max endpoints to probe this call (default: all configured, cap 8) */
   maxProbes?: number;
+  /**
+   * Failover pool. Default `pulsechain` keeps the existing health map.
+   * `ethereum` probes only the Ethereum list.
+   */
+  pool?: string;
 }): Promise<void> {
+  const pool = options.pool ?? PULSECHAIN_POOL;
   const urls = options.urls;
   if (urls.length === 0) return;
-  if (!state) {
+  const current = poolState(pool);
+  if (!current) {
     initMultiRpcState({
       urls,
       timeoutMs: options.timeoutMs ?? 10_000,
+      pool,
     });
-  } else if (state.urls.join("\0") !== urls.join("\0")) {
+  } else if (current.urls.join("\0") !== urls.join("\0")) {
     initMultiRpcState({
       urls,
-      timeoutMs: options.timeoutMs ?? state.timeoutMs,
-      fetchFn: state.fetchFn,
+      timeoutMs: options.timeoutMs ?? current.timeoutMs,
+      fetchFn: current.fetchFn,
+      pool,
     });
   }
 
-  const timeoutMs = options.timeoutMs ?? state?.timeoutMs ?? 10_000;
-  const fetchImpl = state?.fetchFn ?? globalThis.fetch.bind(globalThis);
+  const bucket = poolState(pool);
+  const timeoutMs = options.timeoutMs ?? bucket?.timeoutMs ?? 10_000;
+  const fetchImpl = bucket?.fetchFn ?? globalThis.fetch.bind(globalThis);
   const cap = Math.min(options.maxProbes ?? urls.length, 8, urls.length);
 
   // Probe in priority order, but do not storm: sequential single method
@@ -363,11 +373,55 @@ export async function probeRpcEndpoints(options: {
     const started = now();
     try {
       await postJsonRpc(url, "eth_blockNumber", [], timeoutMs, fetchImpl);
-      markRpcSuccess(url, now() - started);
+      markRpcSuccess(url, now() - started, pool);
     } catch (err) {
-      markRpcFailure(url, err);
+      markRpcFailure(url, err, pool);
     }
   }
+}
+
+/**
+ * Endpoint rows for a named pool. Does not read or write the PulseChain snapshot
+ * when `pool` is `ethereum`.
+ */
+export function snapshotPoolEndpoints(
+  pool: string,
+  urls: string[],
+): {
+  activeRpcUrl: string | null;
+  endpoints: RpcEndpointStatus[];
+  summary: Record<RpcHealthStatus, number>;
+} {
+  const bucket = poolState(pool);
+  const t = now();
+  const active = bucket?.activeUrl ?? null;
+  const summary = emptySummary();
+  const endpoints: RpcEndpointStatus[] = urls.map((url) => {
+    const h = bucket?.health.get(url);
+    const status = classifyEndpointStatus(h, t);
+    summary[status] += 1;
+    return {
+      url,
+      status,
+      healthy: status === "healthy",
+      failures: h?.failures ?? 0,
+      lastError: h?.lastError,
+      lastSuccessAt: h?.lastSuccessAt
+        ? new Date(h.lastSuccessAt).toISOString()
+        : undefined,
+      lastFailureAt: h?.lastFailureAt
+        ? new Date(h.lastFailureAt).toISOString()
+        : undefined,
+      cooldownUntil:
+        h?.cooldownUntil && h.cooldownUntil > t
+          ? new Date(h.cooldownUntil).toISOString()
+          : undefined,
+      lastLatencyMs: h?.lastLatencyMs,
+      avgLatencyMs: h?.avgLatencyMs,
+      isActive: active !== null && active === url,
+    };
+  });
+  return { activeRpcUrl: active, endpoints, summary };
 }
 
 /** Compact summary for HTTP /health (no secrets). */
@@ -607,7 +661,7 @@ export function formatAllEndpointsFailed(
   const followup =
     envName === "PULSECHAIN_RPC_URLS"
       ? "Check PULSECHAIN_RPC_URLS order/local node, then get_rpc_health or pulsechain://rpc/status."
-      : `Check ${envName}. Ethereum research reads use a separate RPC list and do not change PulseChain failover.`;
+      : `Check ${envName}. If that variable is unset, these were the public defaults (Ethereum RPC is not configured). Timeouts, HTTP 429, and connection errors are transient. This list does not change PulseChain failover.`;
   return new Error(
     `All RPC endpoints failed (${tried} tried). Last error: ${detail}. ` +
       followup,

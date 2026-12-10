@@ -20,6 +20,7 @@ import {
 } from "../src/constants.js";
 import { getAccountTokenTransfers } from "../src/data/explorer.js";
 import {
+  compareResearchAddress,
   ethereumSameAddressFields,
   resolveEthereumToken,
 } from "../src/data/researchChain.js";
@@ -32,10 +33,16 @@ import {
 import { resetRpcClient } from "../src/data/rpc.js";
 import { resetToolRegistry } from "../src/tools/define.js";
 import { registerAllTools } from "../src/tools/registry.js";
+import { ethereumHealthSection } from "../src/tools/health.js";
 import {
+  ETH_LOG_MAX_SPAN,
+  ethereumLogBounds,
+  ethEstimateGas,
   ethGetBalance,
+  ethGetLogs,
   ethGetTokenBalance,
   ethGetTransactionHistory,
+  ethMulticall,
 } from "../src/tools/chain/ethereumReads.js";
 import { ConfigError, ExplorerError } from "../src/utils/errors.js";
 import { stripSecrets } from "../src/utils/safety.js";
@@ -126,6 +133,40 @@ describe("same-address notes", () => {
     expect(() => resolveEthereumToken("EHEX")).toThrow(/PulseChain/);
     expect(() => resolveEthereumToken("WPLS")).toThrow(/PulseChain/);
     expect(() => resolveEthereumToken("pHEX")).toThrow(/pHEX|PulseChain/i);
+  });
+
+  it("compares an address with no RPC, including the pHEX exception", () => {
+    const hex = compareResearchAddress(HEX) as {
+      rpcUsed: boolean;
+      phex_exception: boolean;
+      pulsechain_bridged: { label: string; address: string };
+      pulsechain_state_fork: { address: string };
+      ep_guidance: string;
+    };
+    expect(hex.rpcUsed).toBe(false);
+    expect(hex.phex_exception).toBe(true);
+    expect(hex.pulsechain_state_fork.address.toLowerCase()).toBe(HEX.toLowerCase());
+    expect(hex.pulsechain_bridged.label).toBe("eHEX");
+    expect(hex.pulsechain_bridged.address).toBe(EHEX_ADDRESS);
+    expect(hex.ep_guidance).toMatch(/pHEX/);
+
+    const bridged = compareResearchAddress(EHEX_ADDRESS) as {
+      phex_exception: boolean;
+      ethereum_original: { address: string };
+      phex_note: string;
+    };
+    expect(bridged.phex_exception).toBe(true);
+    expect(bridged.ethereum_original.address.toLowerCase()).toBe(HEX.toLowerCase());
+    expect(bridged.phex_note).toMatch(/preferred HEX/);
+
+    const unknown = compareResearchAddress(OWNER) as {
+      rpcUsed: boolean;
+      phex_exception: boolean;
+      ep_guidance: string;
+    };
+    expect(unknown.rpcUsed).toBe(false);
+    expect(unknown.phex_exception).toBe(false);
+    expect(unknown.ep_guidance).toMatch(/e\* = bridged/);
   });
 
   it("does not add Ethereum comparison fields to PulseChain token labels", () => {
@@ -300,6 +341,9 @@ describe("tool list and schemas", () => {
         name as (typeof WALLET_WRITE_TOOL_NAMES)[number],
       );
     })));
+    expect(plain.names).not.toContain("get_logs");
+    expect(plain.names).not.toContain("compare_address");
+    expect(plain.names).not.toContain("token_identity_cross_chain");
     for (const name of [
       "get_balance",
       "get_token_balance",
@@ -308,14 +352,24 @@ describe("tool list and schemas", () => {
       "get_block",
       "get_transaction_history",
       "get_token_transfers",
+      "get_transaction",
+      "get_gas_price",
+      "estimate_gas",
+      "blockscout_event_logs",
     ]) {
       expect(plain.names).toContain(name);
       expect(Object.keys(plain.schemas.get(name)?.shape ?? {})).toContain(
         "chain",
       );
+      const txHash = `0x${"ab".repeat(32)}`;
       const parsed = plain.schemas.get(name)?.safeParse(
-        name === "get_block"
+        name === "get_block" ||
+          name === "get_gas_price" ||
+          name === "estimate_gas" ||
+          name === "blockscout_event_logs"
           ? {}
+          : name === "get_transaction"
+            ? { hash: txHash }
           : name === "read_contract"
             ? {
                 address: OWNER,
@@ -342,12 +396,122 @@ describe("tool list and schemas", () => {
       "prepare_transaction",
       "prepare_swap",
       "pulsex_quote",
-      "estimate_gas",
       "get_portfolio",
-      "get_transaction",
     ]) {
       const shape = schemas.get(name)?.shape ?? {};
       expect(Object.keys(shape), name).not.toContain("chain");
     }
+    expect(Object.keys(schemas.get("get_token_info")?.shape ?? {})).toContain(
+      "crossChain",
+    );
+    const info = schemas.get("get_token_info")?.safeParse({ address: HEX });
+    expect(info?.success).toBe(true);
+    if (info?.success) expect(info.data.crossChain).toBe(false);
+  });
+});
+
+describe("Ethereum log bounds and failure text", () => {
+  it("caps eth_getLogs and rejects a wide range before RPC", () => {
+    const latest = 20_000n;
+    const tight = ethereumLogBounds(latest, Number(latest - 10n), Number(latest));
+    expect(tight.toBlock - tight.fromBlock).toBe(10n);
+    expect(() => ethereumLogBounds(latest, 0, Number(latest))).toThrow(
+      new RegExp(ETH_LOG_MAX_SPAN.toString()),
+    );
+    const omitted = ethereumLogBounds(latest);
+    expect(omitted.toBlock).toBe(latest);
+    expect(omitted.toBlock - omitted.fromBlock).toBe(99n);
+  });
+
+  it("says the public defaults are not configured when they fail", async () => {
+    resetRpcClient();
+    setMultiRpcFetch(async () => {
+      throw new Error("fetch failed");
+    }, "ethereum");
+    await expect(ethGetBalance(testAppConfig(), OWNER)).rejects.toThrow(
+      /not configured/,
+    );
+    await expect(ethGetBalance(testAppConfig(), OWNER)).rejects.toThrow(
+      /transient/,
+    );
+  });
+
+  it("calls a configured Ethereum RPC failure transient", async () => {
+    resetRpcClient();
+    setMultiRpcFetch(async () => {
+      throw new Error("fetch failed");
+    }, "ethereum");
+    await expect(
+      ethGetBalance(
+        testAppConfig({
+          ethereumConfigured: true,
+          ethereumRpcUrlSingle: "https://eth.example",
+        }),
+        OWNER,
+      ),
+    ).rejects.toThrow(/transient failure/);
+    await expect(
+      ethGetBalance(
+        testAppConfig({
+          ethereumConfigured: true,
+          ethereumRpcUrlSingle: "https://eth.example",
+        }),
+        OWNER,
+      ),
+    ).rejects.toThrow(/configured ETHEREUM_RPC_URLS/);
+  });
+
+  it("reads logs and estimates gas on the Ethereum client", async () => {
+    resetRpcClient();
+    setMultiRpcFetch(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method?: string };
+      if (body.method === "eth_chainId") return jsonRpc("0x1");
+      if (body.method === "eth_blockNumber") return jsonRpc("0x1000");
+      if (body.method === "eth_getLogs") return jsonRpc([]);
+      if (body.method === "eth_estimateGas") return jsonRpc("0x5208");
+      return jsonRpc("0x0");
+    }, "ethereum");
+    const cfg = testAppConfig();
+    const logs = await ethGetLogs(cfg, { fromBlock: "0x0ff0", toBlock: "0x1000" });
+    expect(logs.source).toBe("eth_getLogs");
+    expect(logs.count).toBe(0);
+    expect(logs.signing).toBe(false);
+    const gas = await ethEstimateGas(cfg, { to: OWNER });
+    expect(gas.gasEstimate).toBe("21000");
+    expect(gas.signing).toBe(false);
+  });
+
+  it("refuses an oversized Ethereum multicall before RPC", async () => {
+    const call = {
+      address: OWNER,
+      abi: "function decimals() view returns (uint8)",
+      functionName: "decimals",
+    };
+    await expect(
+      ethMulticall(testAppConfig(), Array.from({ length: 21 }, () => call)),
+    ).rejects.toThrow(/at most 20/);
+  });
+});
+
+describe("health omits Ethereum until ETHEREUM_* is set", () => {
+  it("keeps the PulseChain health payload free of an ethereum key", () => {
+    const health = ethereumHealthSection(testAppConfig());
+    expect(health).toBeUndefined();
+  });
+
+  it("adds an Ethereum section without the explorer key", () => {
+    const section = ethereumHealthSection(
+      testAppConfig({
+        ethereumConfigured: true,
+        ethereumRpcUrlSingle: "https://eth.example",
+        ethereumExplorerApi: "https://eth.blockscout.com/api",
+        ethereumExplorerApiKey: "super-secret",
+      }),
+    );
+    expect(section?.chainId).toBe(1);
+    expect(section?.signing).toBe(false);
+    expect(section?.usingPublicRpcDefaults).toBe(false);
+    expect(section?.primaryRpcUrl).toBe("https://eth.example");
+    expect(JSON.stringify(section)).not.toContain("super-secret");
   });
 });

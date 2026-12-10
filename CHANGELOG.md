@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [1.2.0] - 2026-12-09
-Optional Ethereum mainnet research reads on existing tools via `chain=ethereum` (balance, token, contract, block, explorer history). No Ethereum signing. PulseChain defaults unchanged.
+Optional Ethereum mainnet research reads via `chain=ethereum` on balance, token, contract, block, explorer history, `get_transaction`, `get_gas_price` (base fee, priority fee, short fee history), `estimate_gas`, and `blockscout_event_logs` (`eth_getLogs`, 5000-block cap). `read_contract` can batch up to 20 Ethereum calls through Multicall3. `get_token_info` `crossChain=true` compares a PulseChain state-fork copy with the Ethereum original and the bridged e* asset, including the pHEX exception, with no RPC. Health gains an `ethereum` section only when an `ETHEREUM_*` variable is set. No Ethereum signing. PulseChain defaults and the tool list are unchanged when `chain` is omitted and `ETHEREUM_*` is unset.
 
 ## [1.1.0] - 2026-12-09
 

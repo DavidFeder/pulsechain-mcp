@@ -20,11 +20,15 @@ import { tokenLabelFields } from "../../constants.js";
 import { parseResearchChain } from "../../data/researchChain.js";
 import { researchChainField } from "../researchChainField.js";
 import {
+  ethEstimateGas,
   ethGetBalance,
   ethGetBlock,
+  ethGetGasInfo,
   ethGetTokenBalance,
   ethGetTokenTransfers,
+  ethGetTransaction,
   ethGetTransactionHistory,
+  ethMulticall,
   ethReadContract,
 } from "./ethereumReads.js";
 import {
@@ -44,7 +48,7 @@ import {
 } from "../../data/explorer.js";
 import type { AppConfig } from "../../types.js";
 import { ok } from "../../utils/result.js";
-import { ExplorerError } from "../../utils/errors.js";
+import { AppError, ExplorerError } from "../../utils/errors.js";
 import { registerTool } from "../define.js";
 import {
   PREPARE_SWAP_WARNINGS,
@@ -179,13 +183,19 @@ export function registerChainTools(
   registerTool(server, config, {
     name: "get_transaction",
     description:
-      "Fetch a transaction by hash from RPC, including receipt and status when available.",
+      "Fetch a transaction by hash from RPC, including receipt and status when available. " +
+      "Optional chain=ethereum returns the Ethereum tx plus a receipt summary (research-only, no signing).",
     category: "chain",
     inputSchema: {
       hash: txHashSchema,
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(await opGetTransaction(cfg, args.hash as string)),
+    handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethGetTransaction(cfg, args.hash as string));
+      }
+      return ok(await opGetTransaction(cfg, args.hash as string));
+    },
   });
 
   registerTool(server, config, {
@@ -265,16 +275,36 @@ export function registerChainTools(
   registerTool(server, config, {
     name: "get_gas_price",
     description:
-      "Current gas price and EIP-1559 fee data (maxFeePerGas / maxPriorityFeePerGas when available).",
+      "Current gas price and EIP-1559 fee data (maxFeePerGas / maxPriorityFeePerGas when available). " +
+      "Optional chain=ethereum adds base fee, priority fee, and a short eth_feeHistory (research-only, no signing).",
     category: "chain",
-    inputSchema: {},
-    handler: async (_args, cfg) => ok(await opGetGasPrice(cfg)),
+    inputSchema: {
+      chain: researchChainField,
+      feeHistoryBlocks: z
+        .number()
+        .int()
+        .min(1)
+        .max(10)
+        .optional()
+        .describe(
+          "Ethereum only. eth_feeHistory block count (1–10, default 4). Ignored on PulseChain.",
+        ),
+    },
+    handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethGetGasInfo(cfg, args.feeHistoryBlocks as number | undefined),
+        );
+      }
+      return ok(await opGetGasPrice(cfg));
+    },
   });
 
   registerTool(server, config, {
     name: "estimate_gas",
     description:
-      "Estimate gas for a prepared call (to / data / value / from).",
+      "Estimate gas for a prepared call (to / data / value / from). " +
+      "Optional chain=ethereum runs eth_estimateGas on Ethereum mainnet and does not send.",
     category: "chain",
     inputSchema: {
       to: addressSchema.optional(),
@@ -284,16 +314,20 @@ export function registerChainTools(
         .string()
         .optional()
         .describe("Value in wei as decimal string"),
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(
-        await opEstimateGas(cfg, {
-          to: args.to as string | undefined,
-          from: args.from as string | undefined,
-          data: args.data as string | undefined,
-          value: args.value as string | undefined,
-        }),
-      ),
+    handler: async (args, cfg) => {
+      const params = {
+        to: args.to as string | undefined,
+        from: args.from as string | undefined,
+        data: args.data as string | undefined,
+        value: args.value as string | undefined,
+      };
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethEstimateGas(cfg, params));
+      }
+      return ok(await opEstimateGas(cfg, params));
+    },
   });
 
   registerTool(server, config, {
@@ -322,7 +356,9 @@ export function registerChainTools(
     name: "read_contract",
     description:
       "Read a contract via viem readContract (eth_call). Provide ABI (JSON or human-readable fragment), function name, and args. " +
-      "Optional chain=ethereum runs the eth_call on Ethereum mainnet (research-only, no signing).",
+      "Optional chain=ethereum runs the eth_call on Ethereum mainnet (research-only, no signing). " +
+      "On chain=ethereum, optional calls batches up to 20 reads through Multicall3. " +
+      "PulseChain read_contract stays a single eth_call.",
     category: "chain",
     inputSchema: {
       address: addressSchema.describe("Contract address"),
@@ -341,19 +377,59 @@ export function registerChainTools(
         .optional()
         .describe("Optional block number (decimal string)"),
       chain: researchChainField,
+      calls: z
+        .array(
+          z.object({
+            address: addressSchema,
+            abi: z.union([z.string(), z.array(z.unknown())]),
+            functionName: z.string().min(1),
+            args: z.union([z.array(z.unknown()), z.string()]).optional(),
+          }),
+        )
+        .max(20)
+        .optional()
+        .describe(
+          "Ethereum only. When chain=ethereum, these reads are batched through Multicall3 (max 20). PulseChain rejects this field so a single eth_call is not mistaken for a batch.",
+        ),
     },
     handler: async (args, cfg) => {
-      const params = {
-        address: args.address as string,
-        abi: args.abi,
-        functionName: args.functionName as string,
-        args: args.args,
-        blockNumber: args.blockNumber as string | undefined,
-      };
+      const calls = args.calls as
+        | Array<{
+            address: string;
+            abi: unknown;
+            functionName: string;
+            args?: unknown;
+          }>
+        | undefined;
       if (parseResearchChain(args.chain) === "ethereum") {
-        return ok(await ethReadContract(cfg, params));
+        if (calls && calls.length > 0) {
+          return ok(await ethMulticall(cfg, calls));
+        }
+        return ok(
+          await ethReadContract(cfg, {
+            address: args.address as string,
+            abi: args.abi,
+            functionName: args.functionName as string,
+            args: args.args,
+            blockNumber: args.blockNumber as string | undefined,
+          }),
+        );
       }
-      return ok(await opReadContract(cfg, params));
+      if (calls && calls.length > 0) {
+        throw new AppError(
+          "Batch multicall is research-only on Ethereum. Pass chain=ethereum. PulseChain read_contract remains a single eth_call.",
+          "VALIDATION_ERROR",
+        );
+      }
+      return ok(
+        await opReadContract(cfg, {
+          address: args.address as string,
+          abi: args.abi,
+          functionName: args.functionName as string,
+          args: args.args,
+          blockNumber: args.blockNumber as string | undefined,
+        }),
+      );
     },
   });
 

@@ -43,7 +43,10 @@ import {
 } from "../../data/index.js";
 import type { AppConfig, SubgraphVersion } from "../../types.js";
 import { AppError } from "../../utils/errors.js";
-import { parseResearchChain } from "../../data/researchChain.js";
+import {
+  compareResearchAddress,
+  parseResearchChain,
+} from "../../data/researchChain.js";
 import { researchChainField } from "../researchChainField.js";
 import { ethGetTokenInfo } from "../chain/ethereumReads.js";
 import { ok } from "../../utils/result.js";
@@ -229,15 +232,26 @@ export function registerFreeTierAnalyticsTools(
       "Soft-fails when PulseX token entity blips if catalog or explorer can still identify the address " +
       "(partial=true, source_notes). Prefer this or dexscreener_token_pairs over symbol search. " +
       "For USD price prefer get_token_price; for quotes use pulsex_quote (router) or pulseswap_quote (multi-DEX). " +
-      "Optional chain=ethereum reads ERC-20 metadata on Ethereum mainnet (no PulseX) and adds same-address notes versus the PulseChain copy. Research-only, no signing.",
+      "Optional chain=ethereum reads ERC-20 metadata on Ethereum mainnet (no PulseX) and adds same-address notes versus the PulseChain copy. " +
+      "Set crossChain=true for a no-RPC compare_address / token_identity_cross_chain lookup (state-fork copy, bridged e* counterpart, pHEX exception). Research-only, no signing.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
       version: versionSchema,
       chain: researchChainField,
+      crossChain: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe(
+          "When true, return PulseChain state-fork vs Ethereum original vs bridged e* notes for this address. No RPC, so it works when only one chain is configured. pHEX stays the preferred HEX exception. Default false leaves the PulseChain or chain=ethereum read unchanged.",
+        ),
     },
     handler: async (args, cfg) => {
       const address = assertAddress(args.address as string);
+      if (args.crossChain === true) {
+        return ok(compareResearchAddress(address));
+      }
       if (parseResearchChain(args.chain) === "ethereum") {
         return ok(await ethGetTokenInfo(cfg, address));
       }

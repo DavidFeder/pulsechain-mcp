@@ -7,8 +7,10 @@ import {
   erc20Abi,
   formatEther,
   formatUnits,
+  type Hex,
   type PublicClient,
 } from "viem";
+import { mainnet } from "viem/chains";
 import { ethereumReadTargets } from "../../config.js";
 import {
   ETHEREUM_CHAIN_ID,
@@ -17,7 +19,7 @@ import {
   explorerUiBaseFromApi,
 } from "../../constants.js";
 import type { AppConfig } from "../../types.js";
-import { AppError, rpcErrorForChain } from "../../utils/errors.js";
+import { AppError, rpcErrorForChain, TimeoutError } from "../../utils/errors.js";
 import { assertAddress } from "../../utils/safety.js";
 import {
   getAccountTokenTransfers,
@@ -54,11 +56,25 @@ async function ethClient(config: AppConfig): Promise<PublicClient> {
   return getVerifiedEthereumClient(config);
 }
 
-function wrapRpc(err: unknown): Error {
-  if (err instanceof AppError) return err;
+const TRANSIENT_RPC =
+  /timeout|timed out|abort|429|502|503|504|fetch failed|econn|enotfound|network|all rpc endpoints failed/i;
+
+function wrapRpc(err: unknown, config: AppConfig): Error {
+  if (err instanceof AppError && !(err instanceof TimeoutError)) return err;
+  const configured = config.ethereumConfigured === true;
+  const message = err instanceof Error ? err.message : String(err);
+  const transient = TRANSIENT_RPC.test(message) || err instanceof TimeoutError;
+  if (!configured) {
+    return rpcErrorForChain(
+      "ethereum",
+      `Ethereum RPC is not configured (ETHEREUM_RPC_URLS and ETHEREUM_RPC_URL are unset) and the public defaults failed${transient ? " (transient)" : ""}: ${message}`,
+    );
+  }
   return rpcErrorForChain(
     "ethereum",
-    err instanceof Error ? err.message : String(err),
+    transient
+      ? `Ethereum RPC transient failure on the configured ETHEREUM_RPC_URLS list: ${message}`
+      : `Ethereum RPC request failed on the configured ETHEREUM_RPC_URLS list: ${message}`,
   );
 }
 
@@ -82,7 +98,7 @@ export async function ethGetBalance(config: AppConfig, address: string) {
       explorer: explorerAddressUrl(targets.explorerApi, addr),
     };
   } catch (err) {
-    throw wrapRpc(err);
+    throw wrapRpc(err, config);
   }
 }
 
@@ -162,7 +178,7 @@ export async function ethGetTokenBalance(
       ...ethereumSameAddressFields(resolved.address),
     };
   } catch (err) {
-    throw wrapRpc(err);
+    throw wrapRpc(err, config);
   }
 }
 
@@ -292,7 +308,7 @@ export async function ethReadContract(
       note: ETHEREUM_RESEARCH_NOTE,
     };
   } catch (err) {
-    throw wrapRpc(err);
+    throw wrapRpc(err, config);
   }
 }
 
@@ -326,7 +342,7 @@ export async function ethGetBlock(config: AppConfig, blockNumber?: string) {
       note: ETHEREUM_RESEARCH_NOTE,
     };
   } catch (err) {
-    throw wrapRpc(err);
+    throw wrapRpc(err, config);
   }
 }
 
@@ -363,7 +379,7 @@ export async function ethGetTransactionHistory(
       note: ETHEREUM_RESEARCH_NOTE,
     };
   } catch (err) {
-    throw wrapRpc(err);
+    throw wrapRpc(err, config);
   }
 }
 
@@ -409,6 +425,395 @@ export async function ethGetTokenTransfers(
       ...ethereumSameAddressFields(contractAddress ?? addr),
     };
   } catch (err) {
-    throw wrapRpc(err);
+    throw wrapRpc(err, config);
+  }
+}
+
+/** Inclusive window when the caller omits fromBlock. */
+const ETH_LOG_DEFAULT_SPAN = 99n;
+/** Hard cap so eth_getLogs cannot scan unbounded history. */
+export const ETH_LOG_MAX_SPAN = 5_000n;
+export const ETH_LOG_MAX_RESULTS = 200;
+
+export function parseEthereumBlockTag(
+  value: string | number | undefined,
+  latest: bigint,
+): bigint {
+  if (value === undefined || value === "" || value === "latest") return latest;
+  if (value === "earliest") return 0n;
+  if (value === "pending") return latest;
+  const text = String(value).trim();
+  if (/^0x[0-9a-fA-F]+$/.test(text)) return BigInt(text);
+  if (/^\d+$/.test(text)) return BigInt(text);
+  throw new AppError(
+    `Invalid Ethereum block "${value}". Use a decimal number, 0x hex, or latest.`,
+    "VALIDATION_ERROR",
+  );
+}
+
+/**
+ * Resolve an eth_getLogs window. Omitted bounds become the last 100 blocks.
+ * A span above ETH_LOG_MAX_SPAN is rejected before the RPC call.
+ */
+export function ethereumLogBounds(
+  latest: bigint,
+  fromRaw?: string | number,
+  toRaw?: string | number,
+): { fromBlock: bigint; toBlock: bigint } {
+  const toBlock = parseEthereumBlockTag(toRaw, latest);
+  const fromBlock =
+    fromRaw === undefined || fromRaw === ""
+      ? toBlock > ETH_LOG_DEFAULT_SPAN
+        ? toBlock - ETH_LOG_DEFAULT_SPAN
+        : 0n
+      : parseEthereumBlockTag(fromRaw, latest);
+  if (fromBlock > toBlock) {
+    throw new AppError(
+      "fromBlock is after toBlock. Narrow the Ethereum log range.",
+      "VALIDATION_ERROR",
+    );
+  }
+  const span = toBlock - fromBlock;
+  if (span > ETH_LOG_MAX_SPAN) {
+    throw new AppError(
+      `Ethereum eth_getLogs range is ${span.toString()} blocks. The maximum is ${ETH_LOG_MAX_SPAN.toString()}. Pass a tighter fromBlock and toBlock.`,
+      "VALIDATION_ERROR",
+    );
+  }
+  return { fromBlock, toBlock };
+}
+
+function normalizeTopics(
+  topics: unknown,
+  topic0?: string,
+): (Hex | null)[] | undefined {
+  const source = Array.isArray(topics)
+    ? topics
+    : topic0
+      ? [topic0]
+      : undefined;
+  if (!source || source.length === 0) return undefined;
+  if (source.length > 4) {
+    throw new AppError(
+      "Ethereum eth_getLogs accepts at most 4 topics.",
+      "VALIDATION_ERROR",
+    );
+  }
+  return source.map((topic) => {
+    if (topic === null || topic === "") return null;
+    const text = String(topic);
+    if (!/^0x[0-9a-fA-F]*$/.test(text)) {
+      throw new AppError(
+        `Invalid log topic "${text}". Use 0x-prefixed hex or null.`,
+        "VALIDATION_ERROR",
+      );
+    }
+    return text as Hex;
+  });
+}
+
+export async function ethGetLogs(
+  config: AppConfig,
+  params: {
+    address?: string;
+    topics?: unknown;
+    topic0?: string;
+    fromBlock?: string | number;
+    toBlock?: string | number;
+    limit?: number;
+  },
+) {
+  const address = params.address ? assertAddress(params.address) : undefined;
+  const topics = normalizeTopics(params.topics, params.topic0);
+  const limit = Math.min(
+    Math.max(params.limit ?? 50, 1),
+    ETH_LOG_MAX_RESULTS,
+  );
+  try {
+    const client = await ethClient(config);
+    const latest = await client.getBlockNumber();
+    const { fromBlock, toBlock } = ethereumLogBounds(
+      latest,
+      params.fromBlock,
+      params.toBlock,
+    );
+    const logs = await client.getLogs({
+      ...(address ? { address } : {}),
+      fromBlock,
+      toBlock,
+      ...(topics ? { topics: topics as never } : {}),
+    });
+    const truncated = logs.length > limit;
+    const page = logs.slice(0, limit).map((log) => {
+      const data = log.data.length > 514 ? `${log.data.slice(0, 514)}…` : log.data;
+      return {
+        address: log.address,
+        topics: [...log.topics],
+        data,
+        blockNumber: log.blockNumber?.toString() ?? null,
+        transactionHash: log.transactionHash,
+        logIndex: log.logIndex,
+      };
+    });
+    return {
+      logs: page,
+      count: page.length,
+      truncated,
+      limit,
+      fromBlock: fromBlock.toString(),
+      toBlock: toBlock.toString(),
+      chainId: ETHEREUM_CHAIN_ID,
+      chain: "ethereum" as const,
+      source: "eth_getLogs",
+      researchOnly: true,
+      signing: false,
+      note:
+        "eth_getLogs on Ethereum mainnet. Ranges wider than 5000 blocks are refused. " +
+        ETHEREUM_RESEARCH_NOTE,
+    };
+  } catch (err) {
+    throw wrapRpc(err, config);
+  }
+}
+
+function summarizeReceipt(receipt: {
+  transactionHash: string;
+  status: string;
+  blockNumber: bigint;
+  blockHash: string;
+  from: string;
+  to?: string | null;
+  gasUsed: bigint;
+  effectiveGasPrice: bigint;
+  contractAddress?: string | null;
+  logs: readonly unknown[];
+}): Record<string, unknown> {
+  return {
+    transactionHash: receipt.transactionHash,
+    status: receipt.status,
+    blockNumber: receipt.blockNumber.toString(),
+    blockHash: receipt.blockHash,
+    from: receipt.from,
+    to: receipt.to ?? null,
+    gasUsed: receipt.gasUsed.toString(),
+    effectiveGasPrice: receipt.effectiveGasPrice.toString(),
+    contractAddress: receipt.contractAddress ?? null,
+    logsCount: receipt.logs.length,
+  };
+}
+
+export async function ethGetTransaction(config: AppConfig, hash: string) {
+  const txHash = hash as Hex;
+  if (!/^0x[a-fA-F0-9]{64}$/.test(txHash)) {
+    throw new AppError("hash must be a 0x transaction hash.", "VALIDATION_ERROR");
+  }
+  try {
+    const client = await ethClient(config);
+    const tx = await client.getTransaction({ hash: txHash });
+    const input =
+      tx.input.length > 4096 ? `${tx.input.slice(0, 4096)}…` : tx.input;
+    let receipt: Record<string, unknown> | null = null;
+    try {
+      receipt = summarizeReceipt(
+        await client.getTransactionReceipt({ hash: txHash }),
+      );
+    } catch {
+      receipt = null;
+    }
+    const status =
+      receipt === null
+        ? tx.blockNumber
+          ? "unknown"
+          : "pending"
+        : receipt.status === "success"
+          ? "success"
+          : receipt.status === "reverted"
+            ? "reverted"
+            : String(receipt.status ?? "unknown");
+    return {
+      transaction: {
+        hash: tx.hash,
+        from: tx.from,
+        to: tx.to,
+        value: tx.value.toString(),
+        nonce: tx.nonce,
+        gas: tx.gas.toString(),
+        gasPrice: tx.gasPrice?.toString(),
+        maxFeePerGas: tx.maxFeePerGas?.toString(),
+        maxPriorityFeePerGas: tx.maxPriorityFeePerGas?.toString(),
+        input,
+        inputTruncated: tx.input.length > 4096,
+        blockNumber: tx.blockNumber?.toString() ?? null,
+        blockHash: tx.blockHash,
+        transactionIndex: tx.transactionIndex,
+        type: tx.type,
+        chainId: tx.chainId,
+      },
+      receipt,
+      status,
+      chainId: ETHEREUM_CHAIN_ID,
+      chain: "ethereum" as const,
+      researchOnly: true,
+      signing: false,
+      note: ETHEREUM_RESEARCH_NOTE,
+    };
+  } catch (err) {
+    throw wrapRpc(err, config);
+  }
+}
+
+export async function ethGetGasInfo(
+  config: AppConfig,
+  feeHistoryBlocks?: number,
+) {
+  const blockCount = Math.min(Math.max(feeHistoryBlocks ?? 4, 1), 10);
+  try {
+    const client = await ethClient(config);
+    const [block, gasPrice] = await Promise.all([
+      client.getBlock({ blockTag: "latest" }),
+      client.getGasPrice(),
+    ]);
+    let maxFeePerGas: string | null = null;
+    let maxPriorityFeePerGas: string | null = null;
+    try {
+      const fees = await client.estimateFeesPerGas();
+      maxFeePerGas = fees.maxFeePerGas?.toString() ?? null;
+      maxPriorityFeePerGas = fees.maxPriorityFeePerGas?.toString() ?? null;
+    } catch {
+      maxFeePerGas = null;
+      maxPriorityFeePerGas = null;
+    }
+    let feeHistory: Record<string, unknown> | null = null;
+    let feeHistoryError: string | undefined;
+    try {
+      const history = await client.getFeeHistory({
+        blockCount,
+        rewardPercentiles: [50],
+      });
+      feeHistory = {
+        oldestBlock: history.oldestBlock.toString(),
+        baseFeePerGas: history.baseFeePerGas.map((value) => value.toString()),
+        reward: history.reward?.map((row) => row.map((value) => value.toString())) ?? [],
+        gasUsedRatio: history.gasUsedRatio,
+      };
+    } catch (err) {
+      feeHistoryError = err instanceof Error ? err.message : String(err);
+    }
+    return {
+      gasPriceWei: gasPrice.toString(),
+      gasPriceGwei: formatUnits(gasPrice, 9),
+      baseFeePerGas: block.baseFeePerGas?.toString() ?? null,
+      maxFeePerGas,
+      maxPriorityFeePerGas,
+      feeHistory,
+      ...(feeHistoryError ? { feeHistoryError } : {}),
+      chainId: ETHEREUM_CHAIN_ID,
+      chain: "ethereum" as const,
+      researchOnly: true,
+      signing: false,
+      note: `Current base fee, priority fee, and gas price, plus up to ${blockCount} blocks of eth_feeHistory. ${ETHEREUM_RESEARCH_NOTE}`,
+    };
+  } catch (err) {
+    throw wrapRpc(err, config);
+  }
+}
+
+export async function ethEstimateGas(
+  config: AppConfig,
+  params: {
+    to?: string;
+    from?: string;
+    data?: string;
+    value?: string;
+  },
+) {
+  if (params.data !== undefined && !/^0x[0-9a-fA-F]*$/.test(params.data)) {
+    throw new AppError("data must be 0x-prefixed hex.", "VALIDATION_ERROR");
+  }
+  try {
+    const client = await ethClient(config);
+    const gas = await client.estimateGas({
+      ...(params.to ? { to: assertAddress(params.to) } : {}),
+      ...(params.from ? { account: assertAddress(params.from) } : {}),
+      ...(params.data ? { data: params.data as Hex } : {}),
+      ...(params.value !== undefined ? { value: BigInt(params.value) } : {}),
+    });
+    return {
+      gasEstimate: gas.toString(),
+      chainId: ETHEREUM_CHAIN_ID,
+      chain: "ethereum" as const,
+      researchOnly: true,
+      signing: false,
+      method: "eth_estimateGas",
+      note: `eth_estimateGas only. Nothing is signed or sent. ${ETHEREUM_RESEARCH_NOTE}`,
+    };
+  } catch (err) {
+    throw wrapRpc(err, config);
+  }
+}
+
+/** Canonical Ethereum Multicall3. viem's mainnet chain uses this deployment. */
+export const ETHEREUM_MULTICALL3 = mainnet.contracts.multicall3.address;
+export const ETH_MULTICALL_MAX = 20;
+
+export async function ethMulticall(
+  config: AppConfig,
+  calls: Array<{
+    address: string;
+    abi: unknown;
+    functionName: string;
+    args?: unknown;
+  }>,
+) {
+  if (calls.length === 0) {
+    throw new AppError(
+      "Ethereum multicall needs at least one call.",
+      "VALIDATION_ERROR",
+    );
+  }
+  if (calls.length > ETH_MULTICALL_MAX) {
+    throw new AppError(
+      `Ethereum multicall accepts at most ${ETH_MULTICALL_MAX} calls.`,
+      "VALIDATION_ERROR",
+    );
+  }
+  try {
+    const client = await ethClient(config);
+    const results = await client.multicall({
+      allowFailure: true,
+      contracts: calls.map((call) => ({
+        address: assertAddress(call.address),
+        abi: normalizeAbi(call.abi),
+        functionName: call.functionName,
+        args: normalizeArgs(call.args) as never,
+      })),
+    });
+    return {
+      multicall3: ETHEREUM_MULTICALL3,
+      count: results.length,
+      results: results.map((row, index) =>
+        row.status === "success"
+          ? {
+              index,
+              status: "success" as const,
+              result: serializeViemResult(row.result),
+            }
+          : {
+              index,
+              status: "failure" as const,
+              error:
+                row.error instanceof Error
+                  ? row.error.message
+                  : String(row.error),
+            },
+      ),
+      chainId: ETHEREUM_CHAIN_ID,
+      chain: "ethereum" as const,
+      researchOnly: true,
+      signing: false,
+      note: `Read-only Multicall3 batch (max ${ETH_MULTICALL_MAX}). ${ETHEREUM_RESEARCH_NOTE}`,
+    };
+  } catch (err) {
+    throw wrapRpc(err, config);
   }
 }

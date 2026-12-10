@@ -41,6 +41,29 @@ const rpcEndpointStatusSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+const rpcSummarySchema = z.object({
+  healthy: z.number(),
+  degraded: z.number(),
+  "cool-down": z.number(),
+  unreachable: z.number(),
+  unknown: z.number(),
+});
+
+/** Present on health tools only when an ETHEREUM_* variable is set. */
+const ethereumHealthSchema = z.object({
+  researchOnly: z.literal(true),
+  signing: z.literal(false),
+  chainId: z.literal(1),
+  nativeSymbol: z.literal("ETH"),
+  usingPublicRpcDefaults: z.boolean(),
+  rpcUrls: z.array(z.string()),
+  primaryRpcUrl: z.string(),
+  activeRpcUrl: z.string().nullable(),
+  explorerApi: z.string(),
+  endpoints: z.array(rpcEndpointStatusSchema),
+  summary: rpcSummarySchema,
+});
+
 const rpcStatusSnapshotSchema = z.object({
   network: pulseNetworkSchema,
   chainId: z.number(),
@@ -48,13 +71,7 @@ const rpcStatusSnapshotSchema = z.object({
   primaryRpcUrl: z.string(),
   activeRpcUrl: z.string().nullable(),
   endpoints: z.array(rpcEndpointStatusSchema),
-  summary: z.object({
-    healthy: z.number(),
-    degraded: z.number(),
-    "cool-down": z.number(),
-    unreachable: z.number(),
-    unknown: z.number(),
-  }),
+  summary: rpcSummarySchema,
   priorityNote: z.string(),
   checkedAt: z.string(),
 });
@@ -75,6 +92,7 @@ export const healthStatusDataSchema = z.object({
   httpTransportEnabled: z.boolean(),
   toolProfile: z.enum(["slim", "full"]),
   networkMismatch: networkMismatchSchema.optional(),
+  ethereum: ethereumHealthSchema.optional(),
   subgraphHosts: z
     .object({
       v1: z.string().optional(),
@@ -92,6 +110,7 @@ export const rpcHealthDataSchema = rpcStatusSnapshotSchema.extend({
   rpcChainId: z.number().nullable(),
   rpcChainMatch: z.boolean().nullable(),
   rpcChainError: z.string().optional(),
+  ethereum: ethereumHealthSchema.optional(),
 });
 
 /**
