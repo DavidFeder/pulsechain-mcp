@@ -81,6 +81,12 @@ const MEDIATOR_ABI = parseAbi([
   "function gasPrice() view returns (uint256)",
   "function message(bytes32) view returns (bytes)",
   "function failedMessageSender(bytes32) view returns (address)",
+  "function executionMaxPerTx(address) view returns (uint256)",
+  "function validatorContract() view returns (address)",
+  "function deployedAtBlock() view returns (uint256)",
+  "function failedMessageReceiver(bytes32) view returns (address)",
+  "function failedMessageDataHash(bytes32) view returns (bytes32)",
+  "function numMessagesSigned(bytes32) view returns (uint256)",
 ]);
 
 export const OMNIBRIDGE_MEDIATORS = [
@@ -210,6 +216,8 @@ export interface MediatorStatus {
     maxGasPerTx: string | null;
     requiredSignatures: string | null;
     gasPrice: string | null;
+    validatorContract: Address | null;
+    deployedAtBlock: string | null;
     note: string;
   };
   requestGasLimit?: string | null;
@@ -219,6 +227,11 @@ export interface MediatorStatus {
 function shortError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   return msg.length > 280 ? `${msg.slice(0, 280)}…` : msg;
+}
+
+function nonZeroWord(value: Hex | undefined): Hex | null {
+  if (!value || /^0x0*$/i.test(value)) return null;
+  return value;
 }
 
 function nonZero(addr: string | null | undefined): Address | null {
@@ -365,12 +378,18 @@ async function readAmb(client: PublicClient, bridge: Address) {
   const maxGas = await tryView<bigint>(client, bridge, "maxGasPerTx");
   const signatures = await tryView<bigint>(client, bridge, "requiredSignatures");
   const gasPrice = await tryView<bigint>(client, bridge, "gasPrice");
+  const validator = nonZero(
+    await tryView<Address>(client, bridge, "validatorContract"),
+  );
+  const deployedAt = await tryView<bigint>(client, bridge, "deployedAtBlock");
   return {
     address: bridge,
     requiredBlockConfirmations: confirmations?.toString() ?? null,
     maxGasPerTx: maxGas?.toString() ?? null,
     requiredSignatures: signatures?.toString() ?? null,
     gasPrice: gasPrice?.toString() ?? null,
+    validatorContract: validator,
+    deployedAtBlock: deployedAt?.toString() ?? null,
     note: "Public AMB views on the mediator bridgeContract. Not a relay and not a transaction.",
   };
 }
@@ -382,6 +401,9 @@ export interface BridgeMessageStatus {
   messageId: Hex;
   status: "stored" | "failed" | "not_stored" | "unavailable";
   failedSender: Address | null;
+  failedReceiver: Address | null;
+  failedDataHash: Hex | null;
+  signaturesCollected: string | null;
   note: string;
 }
 
@@ -395,8 +417,18 @@ async function readMessageStatus(
   const failedSender = nonZero(
     await tryView<Address>(client, bridge, "failedMessageSender", [messageId]),
   );
+  const failedReceiver = nonZero(
+    await tryView<Address>(client, bridge, "failedMessageReceiver", [messageId]),
+  );
+  const failedDataHash = nonZeroWord(
+    await tryView<Hex>(client, bridge, "failedMessageDataHash", [messageId]),
+  );
+  const signed = await tryView<bigint>(client, bridge, "numMessagesSigned", [
+    messageId,
+  ]);
   const hasStored = Boolean(stored && stored !== "0x" && stored.length > 2);
-  const status = failedSender ? "failed" : hasStored ? "stored" : "not_stored";
+  const status =
+    failedSender || failedReceiver ? "failed" : hasStored ? "stored" : "not_stored";
   return {
     chain: spec.chain,
     chainId: spec.chainId,
@@ -404,6 +436,9 @@ async function readMessageStatus(
     messageId,
     status,
     failedSender,
+    failedReceiver,
+    failedDataHash,
+    signaturesCollected: signed?.toString() ?? null,
     note:
       status === "failed"
         ? "AMB records this id as a failed message. This read does not relay or retry it."
@@ -524,6 +559,9 @@ async function readMessages(
         messageId,
         status: "unavailable",
         failedSender: null,
+        failedReceiver: null,
+        failedDataHash: null,
+        signaturesCollected: null,
         note: shortError(err),
       });
     }
@@ -538,6 +576,9 @@ async function readMessages(
           messageId,
           status: "unavailable",
           failedSender: null,
+          failedReceiver: null,
+          failedDataHash: null,
+          signaturesCollected: null,
           note: ETHEREUM_RPC_NOT_CONFIGURED,
         });
       }
@@ -628,6 +669,12 @@ async function readLimits(
   );
   const min = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "minPerTx", [token]);
   const max = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "maxPerTx", [token]);
+  const executionMax = await tryView<bigint>(
+    client,
+    HOME_TOKEN_MEDIATOR,
+    "executionMaxPerTx",
+    [token],
+  );
   const registered = await tryView<boolean>(
     client,
     HOME_TOKEN_MEDIATOR,
@@ -669,6 +716,7 @@ async function readLimits(
     execution === undefined &&
     min === undefined &&
     max === undefined &&
+    executionMax === undefined &&
     registered === undefined &&
     shift === undefined &&
     spent === undefined &&
@@ -687,6 +735,7 @@ async function readLimits(
     executionDailyLimit: execution?.toString() ?? null,
     minPerTx: min?.toString() ?? null,
     maxPerTx: max?.toString() ?? null,
+    executionMaxPerTx: executionMax?.toString() ?? null,
     decimalShift: shift?.toString() ?? null,
     totalSpentPerDay: spent?.toString() ?? null,
     totalExecutedPerDay: executed?.toString() ?? null,
@@ -696,7 +745,7 @@ async function readLimits(
     withinExecutionLimit: withinExecution ?? null,
     dailyRemaining: remaining(daily, spent),
     executionRemaining: remaining(execution, executed),
-    note: "Contract views on the PulseChain token mediator. Remaining amounts are limit minus spent or executed for the current mediator day. Not a fee quote, relay, or transaction.",
+    note: "Contract views on the PulseChain token mediator. Remaining amounts are limit minus spent or executed for the current mediator day. executionMaxPerTx is the per-transaction execution cap, separate from maxPerTx. Not a fee quote, relay, or transaction.",
   };
 }
 

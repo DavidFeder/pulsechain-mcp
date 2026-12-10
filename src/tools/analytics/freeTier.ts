@@ -49,7 +49,12 @@ import {
 } from "../../data/researchChain.js";
 import { researchChainField } from "../researchChainField.js";
 import { ethGetTokenInfo } from "../chain/ethereumReads.js";
-import { ethHolderLeagues, ethTokenSafety } from "./ethereumSurface.js";
+import {
+  ethHolderLeagues,
+  ethTokenLiquidity,
+  ethTokenPrice,
+  ethTokenSafety,
+} from "./ethereumSurface.js";
 import { ok } from "../../utils/result.js";
 import { assertAddress } from "../../utils/safety.js";
 import { registerTool } from "../define.js";
@@ -138,14 +143,20 @@ export function registerFreeTierAnalyticsTools(
       "(derivedUSD / derivedPLS). Prefer this over DexScreener search for size/price. " +
       "Includes UTC calendar-day change from tokenDayData when available " +
       "(not a rolling 24h window — see volume_window). Catalog origin labels " +
-      "attach for known addresses. Public data only.",
+      "attach for known addresses. Public data only. " +
+      "Optional chain=ethereum uses the deepest public DexScreener pair where this address is the base token. " +
+      "That path has no PLS price. Omit chain for the PulseX price.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
       const address = assertAddress(args.address as string);
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethTokenPrice(cfg, address));
+      }
       const version = asVersion(args.version);
       const [tokenRes, dayRes, bundleRes] = await Promise.all([
         fetchToken(cfg, address, version),
@@ -885,16 +896,22 @@ export function registerFreeTierAnalyticsTools(
     name: "get_token_liquidity",
     description:
       "Pool liquidity breakdown for a token: all major PulseX pairs, " +
-      "reserves, and USD liquidity estimates.",
+      "reserves, and USD liquidity estimates. " +
+      "Optional chain=ethereum uses public DexScreener pairs and does not score a missing list as zero. " +
+      "Omit chain for the PulseX breakdown.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
       limit: z.number().int().min(1).max(50).default(20),
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
       const address = assertAddress(args.address as string);
       const limit = (args.limit as number) ?? 20;
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethTokenLiquidity(cfg, address, limit));
+      }
       const version = asVersion(args.version);
       const pairs = await fetchPairsForToken(cfg, address, limit, version);
       const ranked = rankPairsBySaneLiquidity(pairs);

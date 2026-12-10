@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.2.4] - 2026-12-10
+Optional `chain=ethereum` now also covers `get_token_price` and `get_token_liquidity` via public DexScreener pairs. A missing pair does not invent a USD price or a zero-liquidity score. Calls that omit `chain` stay on PulseChain. `omnibridge_info` adds the AMB validator contract, deployed block, and collected signatures on an optional `messageId`. `bridged_token_lookup` adds `executionMaxPerTx`. No signing, relay, or transaction construction. With no `ETHEREUM_*` variables set, the tool list and health output stay PulseChain-only.
 ## [1.2.3] - 2026-12-10
 Optional `chain=ethereum` now also covers `get_token_safety` and `get_holder_leagues`. Ethereum safety omits PulseX liquidity instead of scoring it as zero. Ethereum leagues use a public DexScreener price and omit tiers when that price is missing. Calls that omit `chain` stay on PulseChain. `omnibridge_info` adds AMB gas price, request gas limit, the fee-manager address, and an optional `messageId` status view. `bridged_token_lookup` adds remaining daily and execution headroom. No signing, relay, or transaction construction. With no `ETHEREUM_*` variables set, the tool list and health output stay PulseChain-only.
 ## [1.2.2] - 2026-12-10
@@ -14,10 +16,8 @@ Optional `chain=ethereum` now also covers `get_portfolio`, `get_token_allowance`
 Optional Ethereum mainnet research reads via `chain=ethereum` on balance, token, contract, block, transaction, gas, `estimate_gas`, and `blockscout_event_logs` (`eth_getLogs`, 5000-block cap). `read_contract` can batch up to 20 Ethereum calls through Multicall3. `get_token_info` `crossChain=true` compares a PulseChain state-fork copy, the Ethereum original, and the bridged e* asset, including pHEX, with no RPC. Research-only `omnibridge_info` and `bridged_token_lookup` read the official bridge.pulsechain.com mediators. No Ethereum or bridge signing or relay. Health includes Ethereum only when an `ETHEREUM_*` variable is set. PulseChain defaults stay the same when `chain` is omitted and `ETHEREUM_*` is unset.
 ## [1.1.0] - 2026-12-09
 Publish-readiness housekeeping. No tool or wallet behavior change. npm metadata and `server.json` for the MCP registry, `npx -y pulsechain-mcp` install docs, explorer links follow `PULSECHAIN_EXPLORER_API`, and the `ws` high pulled in through viem is resolved.
-
 ## [1.0.15] - 2026-11-29
 Removed offline g4mm4 execution and beacon endpoints (`rpc-pulsechain.g4mm4.io`, `rpc-testnet-pulsechain.g4mm4.io`). Default mainnet failover starts with official `https://rpc.pulsechain.com`, then canonical PublicNode, the legacy PublicNode host, and PulseChainStats. Testnet defaults to `https://rpc.v4.testnet.pulsechain.com`.
-
 ## [1.0.14] - 2026-11-28 — MCP TypeScript SDK **2.4.0** (node **2.1.2**). Protocol stays dual-era `2026-07-28` + `2025-11-25`.
 
 Exact pins: `@modelcontextprotocol/server` and `@modelcontextprotocol/codemod` **2.4.0**, `@modelcontextprotocol/node` **2.1.2** (`@modelcontextprotocol/core` **2.4.0**). Tool calls reject argument objects with more than 10,000 array elements and object members combined (`maxToolInputElements`). HTTP keeps the SDK default body cap (4 MiB; batches over 100 are refused). Direct `zod` floor is **^4.6.6** (bounded arrays reject before element parsing). `hono@4.13.23` and `@hono/node-server@2.1.11` are pinned directly so the HTTP adapter does not stay on the vulnerable 1.x server package npm otherwise selects. No tool-list or wallet-model change.

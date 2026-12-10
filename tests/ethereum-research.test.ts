@@ -48,7 +48,13 @@ import {
   ethereumExplorerRead,
 } from "../src/tools/chain/ethereumReads.js";
 import { getTokenOverviewSoft } from "../src/data/explorer.js";
-import { ethCheckAddressRisk, ethHolderLeagues, ethTokenSafety } from "../src/tools/analytics/ethereumSurface.js";
+import {
+  ethCheckAddressRisk,
+  ethHolderLeagues,
+  ethTokenLiquidity,
+  ethTokenPrice,
+  ethTokenSafety,
+} from "../src/tools/analytics/ethereumSurface.js";
 import { computeSafetyScore } from "../src/tools/analytics/helpers.js";
 import { getHexGlobalState } from "../src/data/hexStake.js";
 import { getVerifiedEthereumClient } from "../src/data/rpc.js";
@@ -515,6 +521,8 @@ describe("tool list and schemas", () => {
       "get_holder_rank",
       "get_token_safety",
       "get_holder_leagues",
+      "get_token_price",
+      "get_token_liquidity",
     ]) {
       expect(plain.names).toContain(name);
       expect(Object.keys(plain.schemas.get(name)?.shape ?? {})).toContain(
@@ -737,6 +745,45 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     expect(row.signing).toBe(false);
     expect(row.top_holders[0]?.tier).toBe("turtle");
     expect(JSON.stringify(row.same_address_comparison)).toMatch(/eHEX|bridged/);
+  });
+
+  it("prices and lists Ethereum liquidity from public pairs without inventing a quote-side price", async () => {
+    const pair = (base: string, price: string) => ({
+      chainId: "ethereum",
+      dexId: "uniswap",
+      url: "https://dexscreener.com/ethereum/pair",
+      pairAddress: OWNER,
+      baseToken: { address: base, name: "Token", symbol: base === HEX ? "HEX" : "OTHER" },
+      quoteToken: { address: OWNER, name: "USD", symbol: "USD" },
+      priceUsd: price,
+      priceChange: { h24: 1.5 },
+      volume: { h24: 1000 },
+      liquidity: { usd: 250000 },
+    });
+    vi.stubGlobal("fetch", async () => {
+      return new Response(JSON.stringify([pair(HEX, "0.004"), pair(OWNER, "99")]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const price = await ethTokenPrice(loadConfig({}), HEX);
+    expect(price.chainId).toBe(1);
+    expect(price.price_usd).toBe(0.004);
+    expect(price.price_pls).toBeNull();
+    expect(price.signing).toBe(false);
+    const liquidity = await ethTokenLiquidity(loadConfig({}), HEX, 10);
+    expect(liquidity.pair_count).toBe(2);
+    expect(liquidity.total_liquidity_usd).toBe(500000);
+    expect(liquidity.signing).toBe(false);
+    vi.stubGlobal("fetch", async () => {
+      return new Response(JSON.stringify([pair(OWNER, "99")]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const missing = await ethTokenPrice(loadConfig({}), HEX);
+    expect(missing.price_usd).toBeNull();
+    expect(missing.note).toMatch(/not invented|No public DexScreener/i);
   });
 
   it("scores an Ethereum token without treating missing PulseX liquidity as zero", async () => {

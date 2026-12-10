@@ -59,6 +59,12 @@ const SEL = {
   gasPrice: "0xfe173b97",
   message: "0x490a32c6",
   failedSender: "0x4a610b04",
+  executionMax: "0x16ef1913",
+  validator: "0x99439089",
+  deployedAt: "0x9a454b99",
+  failedReceiver: "0x3f9a8e7e",
+  failedDataHash: "0xe37c3289",
+  signed: "0x0cbf0601",
 } as const;
 
 const STORED_MESSAGE =
@@ -116,6 +122,12 @@ function callResult(to: string, data: string, mode: MapMode): string {
   if (sel === SEL.gasPrice) return word("3b9aca00");
   if (sel === SEL.message) return STORED_MESSAGE;
   if (sel === SEL.failedSender) return word(ZERO);
+  if (sel === SEL.executionMax) return word("2");
+  if (sel === SEL.validator) return word(OWNER);
+  if (sel === SEL.deployedAt) return word("c350");
+  if (sel === SEL.failedReceiver) return word(ZERO);
+  if (sel === SEL.failedDataHash) return word("0");
+  if (sel === SEL.signed) return word("3");
   if (sel === SEL.foreign) {
     if (mode === "zero") return word(ZERO);
     if (arg === BRIDGED_WETH_ADDRESS.toLowerCase()) return word(FORK_WETH_ADDRESS);
@@ -239,6 +251,8 @@ describe("omnibridge research tools", () => {
     expect(token?.amb?.maxGasPerTx).toBe("500000");
     expect(token?.amb?.requiredSignatures).toBe("1");
     expect(token?.amb?.gasPrice).toBe("1000000000");
+    expect(token?.amb?.validatorContract).toBe(OWNER);
+    expect(token?.amb?.deployedAtBlock).toBe("50000");
     expect(token?.requestGasLimit).toBe("200000");
     expect(token?.feeManager).toBe(OWNER);
     expect(token?.amb?.note).toMatch(/Not a relay/);
@@ -312,6 +326,7 @@ describe("omnibridge research tools", () => {
     expect(weth.limits?.executionDailyLimit).toBe("2000");
     expect(weth.limits?.minPerTx).toBe("1");
     expect(weth.limits?.maxPerTx).toBe("500");
+    expect(weth.limits?.executionMaxPerTx).toBe("2");
     expect(weth.limits?.isTokenRegistered).toBe(true);
     expect(weth.limits?.note).toMatch(/Not a fee quote/);
     expect(weth.limits?.decimalShift).toBe("0");
@@ -406,6 +421,8 @@ describe("omnibridge research tools", () => {
     const eth = info.messages?.filter((row) => row.chain === "ethereum") ?? [];
     expect(pulse).toHaveLength(2);
     expect(pulse.every((row) => row.status === "stored")).toBe(true);
+    expect(pulse.every((row) => row.signaturesCollected === "3")).toBe(true);
+    expect(pulse.every((row) => row.failedReceiver === null)).toBe(true);
     expect(pulse.every((row) => row.messageId === messageId)).toBe(true);
     expect(eth.every((row) => row.status === "unavailable")).toBe(true);
     expect(info.relay).toBe(false);

@@ -1,3 +1,11 @@
+# Release notes — pulsechain-mcp 1.2.4
+
+## What shipped (1.2.4)
+
+- `chain=ethereum` on `get_token_price` and `get_token_liquidity`. Both use public DexScreener Ethereum pairs. Price is taken only when this address is the base token. A missing pair does not invent a USD price or a zero-liquidity score. Omit `chain` and the PulseChain call is the same as 1.2.3.
+- `omnibridge_info` adds the AMB validator contract and deployed block. An optional `messageId` also reports collected signatures, the failed receiver, and the failed data hash. `bridged_token_lookup` adds `executionMaxPerTx`. No relay, signing, or transaction construction. pHEX and the bridged e* versus same-address state-fork distinction are unchanged.
+- No new tool names. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.3
 
 ## What shipped (1.2.3)
