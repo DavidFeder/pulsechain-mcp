@@ -99,6 +99,8 @@ When both chains are in play, the same `0x` is not the same asset:
 
 On Ethereum, symbols `DAI`, `HEX`, `USDC`, `USDT`, `WETH`, and `WBTC` resolve to those originals. `e*` and `p*` names stay PulseChain-only. `e*` is still bridged (legitimate). `p*` is still the state-fork copy (typically useless), except **pHEX**.
 
+To check an Ethereum balance, call `get_balance` with `chain=ethereum`. To identify a bridged e* token, call `bridged_token_lookup` with the PulseChain e* address or the Ethereum original. The result includes both addresses and the label **bridged via OmniBridge**. `omnibridge_info` lists the official `bridge.pulsechain.com` mediators and whether `implementation()` shows an upgradeable proxy. Those two tools read the PulseChain home mediator, so they still return when Ethereum RPC is not configured (the payload says so). They do not relay or sign.
+
 ---
 
 ## HEX stake tools

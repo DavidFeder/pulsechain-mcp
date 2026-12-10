@@ -17,6 +17,7 @@ import {
   getTransactionReceipt,
 } from "../../data/rpc.js";
 import { tokenLabelFields } from "../../constants.js";
+import { bridgedTokenLookup, omnibridgeInfo } from "../../data/omnibridge.js";
 import { parseResearchChain } from "../../data/researchChain.js";
 import { researchChainField } from "../researchChainField.js";
 import {
@@ -599,6 +600,36 @@ export function registerChainTools(
         ...(tokenLabelFields(token) ?? {}),
       });
     },
+  });
+
+  registerTool(server, config, {
+    name: "omnibridge_info",
+    description:
+      "Research-only status for the official PulseChain OmniBridge (bridge.pulsechain.com). " +
+      "Returns the Ethereum and PulseChain token and PLS mediator addresses, whether implementation() " +
+      "shows an upgradeable proxy, and the mediator on the other side. Does not relay, sign, or send " +
+      "a bridge transaction. PulseChain mediators use the PulseChain RPC. Ethereum mediator live fields " +
+      "need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
+    category: "chain",
+    inputSchema: {},
+    handler: async (_args, cfg) => ok(await omnibridgeInfo(cfg)),
+  });
+
+  registerTool(server, config, {
+    name: "bridged_token_lookup",
+    description:
+      "Research-only. Given a token address on Ethereum or PulseChain, resolve the OmniBridge counterpart. " +
+      "Uses the PulseChain home mediator homeTokenAddress and foreignTokenAddress, and a curated map for " +
+      "eWETH, eDAI, eUSDC, eUSDT, eWBTC, and eHEX when the mediator does not answer. Returns both addresses " +
+      "and the label bridged via OmniBridge. Does not relay or sign. Works with PulseChain RPC alone.",
+    category: "chain",
+    inputSchema: {
+      address: addressSchema.describe(
+        "Token address on Ethereum or PulseChain (the e* token or the Ethereum original)",
+      ),
+    },
+    handler: async (args, cfg) =>
+      ok(await bridgedTokenLookup(cfg, String(args.address))),
   });
 
   // Slim (default) hides the 15 deprecated pulsechain_* aliases.

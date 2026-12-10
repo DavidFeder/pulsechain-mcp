@@ -1,0 +1,358 @@
+/**
+ * Research-only OmniBridge status and bridged-token lookup.
+ * PulseChain RPC is enough. No signing, relay, or wallet policy changes.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { loadConfig } from "../src/config.js";
+import {
+  BRIDGED_WETH_ADDRESS,
+  EHEX_ADDRESS,
+  FORK_DAI_ADDRESS,
+  FORK_WETH_ADDRESS,
+  HEX_ADDRESS,
+} from "../src/constants.js";
+import {
+  bridgedTokenLookup,
+  ETHEREUM_RPC_NOT_CONFIGURED,
+  omnibridgeInfo,
+  OMNIBRIDGE_MEDIATORS,
+} from "../src/data/omnibridge.js";
+import { setMultiRpcFetch } from "../src/data/multiRpc.js";
+import { resetRpcClient } from "../src/data/rpc.js";
+import { getRegisteredTools, resetToolRegistry } from "../src/tools/define.js";
+import { registerAllTools } from "../src/tools/registry.js";
+import { testAppConfig } from "./helpers/appConfig.js";
+import { WALLET_WRITE_TOOL_NAMES } from "./helpers/toolInventory.js";
+
+const IMPL = "0xB7DF1E00ae030e966E635ede273625240546B873";
+const OWNER = "0x13A9594a2696D3c35F9D6E4Be6b332f699C57801";
+const BRIDGE = "0x6ef79FD6f9f840264332884240539Ed7A2dA8b2b";
+const OTHER = "0x2222222222222222222222222222222222222222";
+const ZERO = "0x0000000000000000000000000000000000000000";
+
+const SEL = {
+  implementation: "0x5c60da1b",
+  owner: "0x6fde8202",
+  other: "0x871c0760",
+  bridge: "0xcd596583",
+  initialized: "0x392e53cd",
+  mode: "0x437764df",
+  home: "0xdfbe4ae0",
+  foreign: "0x47ac7d6a",
+  daily: "0xf3f51415",
+  execution: "0x40f8dd86",
+  min: "0xa4b1c243",
+  max: "0x032f693f",
+  registered: "0x26aa101f",
+} as const;
+
+type MapMode = "catalog" | "disagree" | "zero";
+
+function word(hex: string): string {
+  return `0x${hex.toLowerCase().replace(/^0x/, "").padStart(64, "0")}`;
+}
+
+function bytes4(hex: string): string {
+  return `0x${hex.toLowerCase().replace(/^0x/, "").padEnd(64, "0")}`;
+}
+
+function argAddress(data: string): string {
+  return `0x${data.slice(-40).toLowerCase()}`;
+}
+
+function otherSide(to: string): string {
+  const hit = OMNIBRIDGE_MEDIATORS.find(
+    (row) => row.address.toLowerCase() === to.toLowerCase(),
+  );
+  if (!hit) return ZERO;
+  const pair = OMNIBRIDGE_MEDIATORS.find(
+    (row) => row.chain !== hit.chain && row.role.endsWith(hit.role.split("_")[1] ?? ""),
+  );
+  return pair?.address ?? ZERO;
+}
+
+function callResult(to: string, data: string, mode: MapMode): string {
+  const sel = data.slice(0, 10).toLowerCase();
+  const arg = argAddress(data);
+  if (sel === SEL.implementation) return word(IMPL);
+  if (sel === SEL.owner) return word(OWNER);
+  if (sel === SEL.other) return word(otherSide(to));
+  if (sel === SEL.bridge) return word(BRIDGE);
+  if (sel === SEL.initialized) return word("1");
+  if (sel === SEL.mode) return bytes4("0xb1516c26");
+  if (sel === SEL.daily) return word("3e8");
+  if (sel === SEL.execution) return word("7d0");
+  if (sel === SEL.min) return word("1");
+  if (sel === SEL.max) return word("1f4");
+  if (sel === SEL.registered) return word("1");
+  if (sel === SEL.foreign) {
+    if (mode === "zero") return word(ZERO);
+    if (arg === BRIDGED_WETH_ADDRESS.toLowerCase()) return word(FORK_WETH_ADDRESS);
+    if (arg === EHEX_ADDRESS.toLowerCase()) return word(HEX_ADDRESS);
+    return word(ZERO);
+  }
+  if (sel === SEL.home) {
+    if (mode === "zero") return word(ZERO);
+    if (mode === "disagree" && arg === FORK_WETH_ADDRESS.toLowerCase()) return word(OTHER);
+    if (arg === FORK_WETH_ADDRESS.toLowerCase()) return word(BRIDGED_WETH_ADDRESS);
+    if (arg === HEX_ADDRESS.toLowerCase()) return word(EHEX_ADDRESS);
+    return word(ZERO);
+  }
+  throw new Error(`unexpected selector ${sel}`);
+}
+
+function jsonRpc(id: unknown, result: string) {
+  return { jsonrpc: "2.0", id, result };
+}
+
+function installFetch(opts: {
+  mode?: MapMode;
+  ethereum?: "ok" | "throw" | "forbidden";
+  pulseThrows?: boolean;
+}) {
+  const seen: string[] = [];
+  const handler =
+    (kind: "pulse" | "ethereum") =>
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(`${kind} ${String(input)}`);
+      if (kind === "ethereum" && opts.ethereum === "throw") {
+        throw new Error("ethereum rpc down");
+      }
+      if (kind === "pulse" && opts.pulseThrows) {
+        throw new Error("pulse rpc down");
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as
+        | { id?: unknown; method?: string; params?: unknown[] }
+        | Array<{ id?: unknown; method?: string; params?: unknown[] }>;
+      const calls = Array.isArray(body) ? body : [body];
+      const results = calls.map((call) => {
+        if (call.method === "eth_chainId") {
+          return jsonRpc(call.id, kind === "ethereum" ? "0x1" : "0x171");
+        }
+        if (call.method === "eth_getStorageAt") return jsonRpc(call.id, word("0"));
+        if (call.method === "eth_call") {
+          const tx = call.params?.[0] as { to?: string; data?: string };
+          return jsonRpc(
+            call.id,
+            callResult(String(tx?.to), String(tx?.data), opts.mode ?? "catalog"),
+          );
+        }
+        return { jsonrpc: "2.0", id: call.id, error: { message: call.method ?? "unknown" } };
+      });
+      const payload = Array.isArray(body) ? results : results[0];
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+  setMultiRpcFetch(handler("pulse"));
+  if (opts.ethereum !== "forbidden") {
+    setMultiRpcFetch(handler("ethereum"), "ethereum");
+  }
+  return seen;
+}
+
+afterEach(() => {
+  resetRpcClient();
+  resetToolRegistry();
+});
+
+describe("omnibridge research tools", () => {
+  it("reads PulseChain mediators and skips Ethereum when it is not configured", async () => {
+    const seen = installFetch({ ethereum: "forbidden" });
+    const info = await omnibridgeInfo(loadConfig({}));
+    expect(info.researchOnly).toBe(true);
+    expect(info.signing).toBe(false);
+    expect(info.relay).toBe(false);
+    expect(info.officialUrl).toBe("https://bridge.pulsechain.com");
+    expect(info.note).toMatch(/bridge\.pulsechain\.com/);
+    expect(info.ethereumRpcConfigured).toBe(false);
+    expect(info.serverChainId).toBe(369);
+    expect(info.mediators.map((row) => row.address)).toEqual(
+      OMNIBRIDGE_MEDIATORS.map((row) => row.address),
+    );
+    const pulse = info.mediators.filter((row) => row.chain === "pulsechain");
+    expect(pulse).toHaveLength(2);
+    for (const row of pulse) {
+      expect(row.live).toBe(true);
+      expect(row.official).toBe(true);
+      expect(row.proxy).toBe(true);
+      expect(row.proxyKind).toBe("upgradeable implementation()");
+      expect(row.eip1967Proxy).toBe(false);
+      expect(row.implementation).toBe(IMPL);
+      expect(row.bridgeContract).toBe(BRIDGE);
+      expect(row.initialized).toBe(true);
+      expect(row.bridgeMode).toBe("0xb1516c26");
+      expect(row.mediatorContractOnOtherSide?.toLowerCase()).not.toBe(
+        row.address.toLowerCase(),
+      );
+    }
+    const token = pulse.find((row) => row.role === "pulsechain_token");
+    expect(token?.mediatorContractOnOtherSide).toBe(OMNIBRIDGE_MEDIATORS[0].address);
+    const eth = info.mediators.filter((row) => row.chain === "ethereum");
+    expect(eth).toHaveLength(2);
+    for (const row of eth) {
+      expect(row.live).toBe(false);
+      expect(row.unavailableReason).toBe(ETHEREUM_RPC_NOT_CONFIGURED);
+    }
+    expect(seen.some((url) => url.startsWith("ethereum"))).toBe(false);
+    expect(JSON.stringify(info)).not.toMatch(/apikey|private key|mnemonic/i);
+  });
+
+  it("reads Ethereum mediators only when ETHEREUM_RPC_URL is set", async () => {
+    installFetch({ ethereum: "ok" });
+    const info = await omnibridgeInfo(
+      loadConfig({ ETHEREUM_RPC_URL: "https://eth.example.test/rpc" }),
+    );
+    const eth = info.mediators.filter((row) => row.chain === "ethereum");
+    expect(info.ethereumRpcConfigured).toBe(true);
+    for (const row of eth) {
+      expect(row.live).toBe(true);
+      expect(row.proxy).toBe(true);
+      expect(row.implementation).toBe(IMPL);
+      expect(row.unavailableReason).toBeUndefined();
+    }
+    expect(eth.find((row) => row.role === "ethereum_token")?.mediatorContractOnOtherSide).toBe(
+      OMNIBRIDGE_MEDIATORS[1].address,
+    );
+  });
+
+  it("keeps PulseChain mediator data when the Ethereum RPC fails", async () => {
+    installFetch({ ethereum: "throw" });
+    const info = await omnibridgeInfo(
+      loadConfig({ ETHEREUM_RPC_URL: "https://eth.example.test/rpc" }),
+    );
+    expect(info.mediators.filter((row) => row.chain === "pulsechain").every((row) => row.live)).toBe(
+      true,
+    );
+    for (const row of info.mediators.filter((row) => row.chain === "ethereum")) {
+      expect(row.live).toBe(false);
+      expect(row.unavailableReason).toMatch(/ethereum rpc down/);
+      expect(row.unavailableReason).not.toBe(ETHEREUM_RPC_NOT_CONFIGURED);
+    }
+  });
+
+  it("resolves eWETH and eHEX from the home mediator and labels the bridge", async () => {
+    installFetch({ mode: "catalog", ethereum: "forbidden" });
+    const cfg = loadConfig({});
+    const weth = await bridgedTokenLookup(cfg, BRIDGED_WETH_ADDRESS);
+    expect(weth.found).toBe(true);
+    expect(weth.label).toBe("bridged via OmniBridge");
+    expect(weth.source).toBe("home_mediator");
+    expect(weth.symbol).toBe("eWETH");
+    expect(weth.queriedRole).toBe("pulsechain_bridged");
+    expect(weth.ethereum?.address).toBe(FORK_WETH_ADDRESS);
+    expect(weth.pulsechain?.address).toBe(BRIDGED_WETH_ADDRESS);
+    expect(weth.catalogAgrees).toBe(true);
+    expect(weth.signing).toBe(false);
+    expect(weth.relay).toBe(false);
+    expect(weth.phexException).toBe(false);
+    expect(weth.limits?.dailyLimit).toBe("1000");
+    expect(weth.limits?.executionDailyLimit).toBe("2000");
+    expect(weth.limits?.minPerTx).toBe("1");
+    expect(weth.limits?.maxPerTx).toBe("500");
+    expect(weth.limits?.isTokenRegistered).toBe(true);
+    expect(weth.limits?.note).toMatch(/Not a fee quote/);
+    expect(weth.ethereumRpc.configured).toBe(false);
+    expect(weth.ethereumRpc.message).toBe(ETHEREUM_RPC_NOT_CONFIGURED);
+
+    const hex = await bridgedTokenLookup(cfg, HEX_ADDRESS);
+    expect(hex.found).toBe(true);
+    expect(hex.symbol).toBe("eHEX");
+    expect(hex.label).toBe("bridged via OmniBridge");
+    expect(hex.pulsechain?.address).toBe(EHEX_ADDRESS);
+    expect(hex.phexException).toBe(true);
+    expect(hex.note).toMatch(/pHEX/);
+  });
+
+  it("uses the curated e* map when the mediator has no mapping", async () => {
+    installFetch({ mode: "zero", ethereum: "forbidden" });
+    const dai = await bridgedTokenLookup(loadConfig({}), FORK_DAI_ADDRESS);
+    expect(dai.found).toBe(true);
+    expect(dai.source).toBe("catalog");
+    expect(dai.symbol).toBe("eDAI");
+    expect(dai.label).toBe("bridged via OmniBridge");
+    expect(dai.onChainError).toBeNull();
+    expect(dai.ethereum?.chainId).toBe(1);
+    expect(dai.pulsechain?.chainId).toBe(369);
+  });
+
+  it("keeps the curated pair when PulseChain RPC is down", async () => {
+    installFetch({ pulseThrows: true, ethereum: "forbidden" });
+    const dai = await bridgedTokenLookup(
+      testAppConfig({
+        rpcUrl: "https://rpc.pulsechain.test",
+        rpcUrls: ["https://rpc.pulsechain.test"],
+      }),
+      FORK_DAI_ADDRESS,
+    );
+    expect(dai.found).toBe(true);
+    expect(dai.source).toBe("catalog");
+    expect(dai.symbol).toBe("eDAI");
+    expect(dai.onChainError).toMatch(/pulse rpc down/);
+    expect(dai.ethereumRpc.message).toMatch(/not configured/);
+  });
+
+  it("prefers a disagreeing home-mediator address over the curated map", async () => {
+    installFetch({ mode: "disagree", ethereum: "forbidden" });
+    const weth = await bridgedTokenLookup(loadConfig({}), FORK_WETH_ADDRESS);
+    expect(weth.source).toBe("home_mediator");
+    expect(weth.pulsechain?.address.toLowerCase()).toBe(OTHER.toLowerCase());
+    expect(weth.catalogAgrees).toBe(false);
+    expect(weth.label).toBe("bridged via OmniBridge");
+  });
+
+  it("returns a clear miss for an unknown token", async () => {
+    installFetch({ mode: "zero", ethereum: "forbidden" });
+    const miss = await bridgedTokenLookup(
+      loadConfig({}),
+      "0x1111111111111111111111111111111111111111",
+    );
+    expect(miss.found).toBe(false);
+    expect(miss.label).toBeNull();
+    expect(miss.source).toBe("none");
+    expect(miss.note).toMatch(/No OmniBridge mapping/);
+    expect(miss.signing).toBe(false);
+  });
+
+  it("registers both tools as research reads and leaves wallet tools unsigned", () => {
+    const schemas = new Map<string, z.ZodObject<z.ZodRawShape>>();
+    const server = {
+      registerTool: (
+        name: string,
+        config: { inputSchema?: z.ZodObject<z.ZodRawShape> },
+      ) => {
+        if (config.inputSchema) schemas.set(name, config.inputSchema);
+      },
+    };
+    resetToolRegistry();
+    registerAllTools(server as never, loadConfig({}));
+    const meta = getRegisteredTools();
+    for (const name of ["omnibridge_info", "bridged_token_lookup"]) {
+      const tool = meta.find((row) => row.name === name);
+      expect(tool?.category).toBe("chain");
+      expect(tool?.write).toBe(false);
+      expect(tool?.description).toMatch(/does not relay/i);
+      expect(tool?.description).toMatch(/sign/i);
+    }
+    expect(Object.keys(schemas.get("omnibridge_info")?.shape ?? {})).toEqual([]);
+    expect(Object.keys(schemas.get("bridged_token_lookup")?.shape ?? {})).toEqual([
+      "address",
+    ]);
+    expect(Object.keys(schemas.get("prepare_transaction")?.shape ?? {})).not.toContain(
+      "chain",
+    );
+    expect(Object.keys(schemas.get("prepare_swap")?.shape ?? {})).not.toContain("chain");
+    expect(meta.filter((row) => row.write)).toEqual([]);
+
+    resetToolRegistry();
+    registerAllTools(
+      server as never,
+      testAppConfig({ agentWalletEnabled: true }),
+    );
+    expect(getRegisteredTools().filter((row) => row.write).map((row) => row.name)).toEqual(
+      [...WALLET_WRITE_TOOL_NAMES],
+    );
+  });
+});

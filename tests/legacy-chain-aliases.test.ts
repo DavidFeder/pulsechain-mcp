@@ -110,10 +110,10 @@ describe("legacy pulsechain_* chain aliases (deprecated descriptions)", () => {
   });
 
   it("slim is the default count and full adds the 15 aliases", () => {
-    expect(REGISTERED_TOOL_COUNT_WALLETS_ON).toBe(90);
-    expect(REGISTERED_TOOL_COUNT_RESEARCH_ONLY).toBe(80);
-    expect(REGISTERED_TOOL_COUNT_WALLETS_ON_FULL).toBe(105);
-    expect(REGISTERED_TOOL_COUNT_RESEARCH_ONLY_FULL).toBe(95);
+    expect(REGISTERED_TOOL_COUNT_WALLETS_ON).toBe(92);
+    expect(REGISTERED_TOOL_COUNT_RESEARCH_ONLY).toBe(82);
+    expect(REGISTERED_TOOL_COUNT_WALLETS_ON_FULL).toBe(107);
+    expect(REGISTERED_TOOL_COUNT_RESEARCH_ONLY_FULL).toBe(97);
 
     resetToolRegistry();
     registerAllTools(

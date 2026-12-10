@@ -502,6 +502,10 @@ export const RO_RESEARCH_GUIDANCE = {
       "pulseswap_quote = multi-DEX advisory; pulsex_quote = PulseX router getAmountsOut only. None execute swaps.",
     ranking:
       "get_top_tokens / get_top_pairs include origin labels + liquidity demotion. Raw pulsex_top_* also label catalogued sides but skip free-tier demotion.",
+    ethereum:
+      "get_balance, get_token_info, get_gas_price, estimate_gas, get_transaction, and blockscout_event_logs with chain=ethereum. Research only. No signing. get_token_info crossChain=true needs no RPC.",
+    bridge:
+      "omnibridge_info and bridged_token_lookup read https://bridge.pulsechain.com mediators. They do not relay or sign. PulseChain reads work without ETHEREUM_RPC_URLS.",
   },
   knownMajorPairsNote:
     "Curated major pairs are address follow-ups for dexscreener_pair only — re-verified live; never invented as search rows. Top subgraph pool by reserve may differ from the curated major.",

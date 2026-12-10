@@ -49,7 +49,7 @@ Separate from the PulseChain list. Unset `ETHEREUM_*` does not change PulseChain
 | `ETHEREUM_EXPLORER_API` | `https://eth.blockscout.com/api` | Etherscan-compatible. The default Blockscout host works without a key. |
 | `ETHEREUM_EXPLORER_API_KEY` | unset | Secret. Send only if your explorer host requires `apikey`. |
 
-`get_rpc_health` and `pulsechain_health` include an `ethereum` section only when an `ETHEREUM_*` variable is set. When none are set, those payloads stay PulseChain-only. `blockscout_event_logs` with `chain=ethereum` is `eth_getLogs` (max 5000 blocks). `get_gas_price` then includes base fee, priority fee, and a short fee history. `estimate_gas` is `eth_estimateGas` and does not send. `read_contract` `calls` batches up to 20 reads through Multicall3. `get_token_info` `crossChain=true` is the same-address comparison and does not need an RPC.
+`get_rpc_health` and `pulsechain_health` include an `ethereum` section only when an `ETHEREUM_*` variable is set. When none are set, those payloads stay PulseChain-only. `blockscout_event_logs` with `chain=ethereum` is `eth_getLogs` (max 5000 blocks). `get_gas_price` then includes base fee, priority fee, and a short fee history. `estimate_gas` is `eth_estimateGas` and does not send. `read_contract` `calls` batches up to 20 reads through Multicall3. `get_token_info` `crossChain=true` is the same-address comparison and does not need an RPC. `omnibridge_info` and `bridged_token_lookup` read the official bridge.pulsechain.com mediators with PulseChain RPC alone and do not relay or sign.
 
 ---
 

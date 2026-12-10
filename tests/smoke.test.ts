@@ -154,7 +154,7 @@ describe("smoke: tool registration (no live network)", () => {
 
     const meta = getRegisteredTools();
     expect(meta.length).toBe(REGISTERED_TOOL_COUNT_RESEARCH_ONLY);
-    expect(REGISTERED_TOOL_COUNT_RESEARCH_ONLY).toBe(80);
+    expect(REGISTERED_TOOL_COUNT_RESEARCH_ONLY).toBe(82);
     expect(names.length).toBe(REGISTERED_TOOL_COUNT_RESEARCH_ONLY);
     expect(names.length).toBe(meta.length);
 
@@ -172,7 +172,7 @@ describe("smoke: tool registration (no live network)", () => {
 
     const byCat = (c: string) => meta.filter((t) => t.category === c);
     expect(byCat("health").length).toBe(3);
-    expect(byCat("chain").length).toBe(14);
+    expect(byCat("chain").length).toBe(16);
     expect(byCat("wallet").length).toBe(WALLET_READ_TOOL_NAMES.length);
     expect(byName.has("get_token_allowance")).toBe(true);
     expect(byName.has("liquid_loans_system")).toBe(true);
@@ -252,10 +252,10 @@ describe("smoke: tool registration (no live network)", () => {
       expect(byName.has(n)).toBe(true);
     }
 
-    // Exact family counts (slim): 3 health + 14 chain + 58 analytics + 15 wallet = 90
+    // Exact family counts (slim): 3 health + 16 chain + 58 analytics + 15 wallet = 92
     const byCat = (c: string) => meta.filter((t) => t.category === c);
     expect(byCat("health").length).toBe(3);
-    expect(byCat("chain").length).toBe(14);
+    expect(byCat("chain").length).toBe(16);
     expect(byCat("wallet").length).toBe(WALLET_TOOL_NAMES.length);
     const analytics = byCat("analytics");
     // free + advanced + PulseX + DexScreener + phiat/accumulation + Tier A (11) + Tier B + Liquid Loans
