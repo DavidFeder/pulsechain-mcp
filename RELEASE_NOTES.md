@@ -1,3 +1,11 @@
+# Release notes — pulsechain-mcp 1.2.2
+
+## What shipped (1.2.2)
+
+- `chain=ethereum` on `get_wallet_balances`, `check_address_risk`, `get_deployer_reputation`, `get_funding_tree`, and `get_holder_rank`. Wallet discovery defaults to the Ethereum originals. Risk, deployer, and funding reads do not apply PulseChain known-contract labels. Omit `chain` and the PulseChain call is the same as 1.2.1.
+- `omnibridge_info` includes public AMB views (required confirmations, max gas per transaction, required signatures) on each mediator's bridge contract. `bridged_token_lookup` adds decimal shift, daily spent and executed totals, and an optional `amount` that views `withinLimit` and `withinExecutionLimit`. No relay, signing, or transaction construction.
+- No new tool names. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.1
 
 ## What shipped (1.2.1)

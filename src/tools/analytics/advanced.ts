@@ -33,7 +33,16 @@ import {
 import type { AppConfig } from "../../types.js";
 import { ok } from "../../utils/result.js";
 import { assertAddress } from "../../utils/safety.js";
+import { parseResearchChain } from "../../data/researchChain.js";
 import { registerTool } from "../define.js";
+import { researchChainField } from "../researchChainField.js";
+import {
+  ethCheckAddressRisk,
+  ethDeployerReputation,
+  ethFundingTree,
+  ethHolderRank,
+  ethWalletBalances,
+} from "./ethereumSurface.js";
 import { labelSubgraphSwapRow } from "./helpers.js";
 import {
   buildFundingNodes,
@@ -93,7 +102,8 @@ export function registerAdvancedAnalyticsTools(
       "Methodology: explorer txlist (age, fail rate, funders, contract creates) + " +
       "known CORE_TOKENS/POPULAR_CONTRACTS allowlist. No private openpulsechain backend. " +
       "Returns riskScore 0–100, signals[], confidence, and method. " +
-      "Heuristic/directional only — not a blacklist or settlement-grade score.",
+      "Heuristic/directional only — not a blacklist or settlement-grade score. " +
+      "Optional chain=ethereum uses the Ethereum explorer and does not apply PulseChain known-contract labels.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
@@ -104,8 +114,18 @@ export function registerAdvancedAnalyticsTools(
         .max(100)
         .default(40)
         .describe("How many recent txs to sample for heuristics"),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethCheckAddressRisk(
+            cfg,
+            String(args.address),
+            (args.sampleSize as number) ?? 40,
+          ),
+        );
+      }
       const address = assertAddress(args.address as string);
       const sampleSize = (args.sampleSize as number) ?? 40;
 
@@ -189,13 +209,24 @@ export function registerAdvancedAnalyticsTools(
       "Best-effort contract creator reputation from public BlockScout data. " +
       "Methodology: getcontractcreation for the contract → creator address history " +
       "(txlist contract creates, age, fail rate). Outcomes are approximate (no private " +
-      "scam DB). confidence/method included.",
+      "scam DB). confidence/method included. " +
+      "Optional chain=ethereum reads the Ethereum explorer (research-only, no signing).",
     category: "analytics",
     inputSchema: {
       contractAddress: addressSchema.describe("Deployed contract to inspect"),
       sampleSize: z.number().int().min(5).max(100).default(50),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethDeployerReputation(
+            cfg,
+            String(args.contractAddress),
+            (args.sampleSize as number) ?? 50,
+          ),
+        );
+      }
       const contractAddress = assertAddress(args.contractAddress as string);
       const sampleSize = (args.sampleSize as number) ?? 50;
 
@@ -468,7 +499,8 @@ export function registerAdvancedAnalyticsTools(
       "Native PLS + ERC-20 portfolio for a wallet. " +
       "Methodology: (1) explorer account/tokenlist (or tokentx sample) to discover tokens, " +
       "(2) merge with CORE_TOKENS, (3) live balances via RPC multicall balanceOf + native getBalance. " +
-      "Explorer list may be incomplete for never-indexed tokens.",
+      "Explorer list may be incomplete for never-indexed tokens. " +
+      "Optional chain=ethereum discovers tokens on the Ethereum explorer and defaults the core set to the Ethereum originals (DAI, HEX, USDC, USDT, WETH, WBTC), not the PulseChain e* list. Research-only, no signing.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
@@ -480,10 +512,23 @@ export function registerAdvancedAnalyticsTools(
       includeCoreTokens: z
         .boolean()
         .default(true)
-        .describe("Always include WPLS/HEX/PLSX/INC/stables"),
+        .describe(
+          "PulseChain: WPLS/HEX/PLSX/INC/stables. chain=ethereum: Ethereum originals (DAI, HEX, USDC, USDT, WETH, WBTC).",
+        ),
       maxTokens: z.number().int().min(1).max(80).default(40),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethWalletBalances(cfg, {
+            address: String(args.address),
+            extraTokens: args.extraTokens as string[] | undefined,
+            includeCoreTokens: args.includeCoreTokens as boolean | undefined,
+            maxTokens: args.maxTokens as number | undefined,
+          }),
+        );
+      }
       const address = assertAddress(args.address as string);
       const includeCore = (args.includeCoreTokens as boolean) ?? true;
       const maxTokens = (args.maxTokens as number) ?? 40;
@@ -616,14 +661,26 @@ export function registerAdvancedAnalyticsTools(
     description:
       "Depth-limited first-funder hop tree via public explorer native transfers. " +
       "Methodology: for each node, take earliest inbound native tx (txlist sort=asc) as parent edge; " +
-      "BFS up to maxDepth (default 2) and maxNodes. Approximate; CEX/deposit roots common.",
+      "BFS up to maxDepth (default 2) and maxNodes. Approximate; CEX/deposit roots common. " +
+      "Optional chain=ethereum uses the Ethereum explorer and reports valueEth. It does not apply PulseChain known-safe stops. Research-only, no signing.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
       maxDepth: z.number().int().min(1).max(4).default(2),
       maxNodes: z.number().int().min(1).max(30).default(12),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethFundingTree(
+            cfg,
+            String(args.address),
+            (args.maxDepth as number) ?? 2,
+            (args.maxNodes as number) ?? 12,
+          ),
+        );
+      }
       const root = assertAddress(args.address as string);
       const maxDepth = (args.maxDepth as number) ?? 2;
       const maxNodes = (args.maxNodes as number) ?? 12;
@@ -728,15 +785,28 @@ export function registerAdvancedAnalyticsTools(
       "Rank of an address among ERC-20 holders via public BlockScout. " +
       "Primary: API v2 /tokens/{addr}/holders (top holders). Fallback: module=token&action=getTokenHolders. " +
       "If found on the returned page, rank = index + 1 (v2 top list) or (page-1)*offset + index + 1. " +
-      "Otherwise not-found with percentileEstimate caveat. No private APIs.",
+      "Otherwise not-found with percentileEstimate caveat. No private APIs. " +
+      "Optional chain=ethereum uses the Ethereum explorer (research-only, no signing).",
     category: "analytics",
     inputSchema: {
       token: addressSchema.describe("ERC-20 token contract"),
       address: addressSchema.describe("Holder address to rank"),
       page: z.number().int().min(1).default(1),
       offset: z.number().int().min(1).max(100).default(50),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethHolderRank(
+            cfg,
+            String(args.token),
+            String(args.address),
+            (args.page as number) ?? 1,
+            (args.offset as number) ?? 50,
+          ),
+        );
+      }
       const token = assertAddress(args.token as string);
       const address = assertAddress(args.address as string);
       const page = (args.page as number) ?? 1;
