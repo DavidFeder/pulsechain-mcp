@@ -31,6 +31,7 @@ import {
   USDT_FROM_ETH_ADDRESS,
 } from "../constants.js";
 import type { AppConfig } from "../types.js";
+import { AppError } from "../utils/errors.js";
 import {
   ETHEREUM_EP_GUIDANCE,
   ETHEREUM_USDC_ADDRESS,
@@ -66,6 +67,15 @@ const MEDIATOR_ABI = parseAbi([
   "function minPerTx(address) view returns (uint256)",
   "function maxPerTx(address) view returns (uint256)",
   "function isTokenRegistered(address) view returns (bool)",
+  "function decimalShift(address) view returns (int256)",
+  "function totalSpentPerDay(address) view returns (uint256)",
+  "function totalExecutedPerDay(address) view returns (uint256)",
+  "function withinLimit(address,uint256) view returns (bool)",
+  "function withinExecutionLimit(address,uint256) view returns (bool)",
+  "function getCurrentDay() view returns (uint256)",
+  "function requiredBlockConfirmations() view returns (uint256)",
+  "function maxGasPerTx() view returns (uint256)",
+  "function requiredSignatures() view returns (uint256)",
 ]);
 
 export const OMNIBRIDGE_MEDIATORS = [
@@ -188,6 +198,14 @@ export interface MediatorStatus {
   bridgeContract?: Address | null;
   initialized?: boolean | null;
   bridgeMode?: string | null;
+  kindNote?: string;
+  amb?: {
+    address: Address;
+    requiredBlockConfirmations: string | null;
+    maxGasPerTx: string | null;
+    requiredSignatures: string | null;
+    note: string;
+  };
 }
 
 function shortError(err: unknown): string {
@@ -289,6 +307,7 @@ async function readMediator(
     eip1967Proxy = null;
   }
   const live = Boolean(implementation || otherSide || bridge || initialized !== undefined);
+  const amb = live && bridge ? await readAmb(client, bridge) : undefined;
   const proxy = Boolean(implementation) || eip1967Proxy === true;
   let proxyKind = "not detected";
   if (eip1967Proxy) proxyKind = "eip1967";
@@ -314,6 +333,27 @@ async function readMediator(
     bridgeContract: live ? bridge : undefined,
     initialized: live ? (initialized ?? null) : undefined,
     bridgeMode: live ? (mode ?? null) : undefined,
+    kindNote: spec.role.endsWith("_pls")
+      ? "Native PLS mediator. PLS is not an e* ERC-20. This read does not relay."
+      : "Token mediator. A bridged e* asset uses a different PulseChain address from the same-address state-fork copy. pHEX is the preferred HEX exception.",
+    amb,
+  };
+}
+
+async function readAmb(client: PublicClient, bridge: Address) {
+  const confirmations = await tryView<bigint>(
+    client,
+    bridge,
+    "requiredBlockConfirmations",
+  );
+  const maxGas = await tryView<bigint>(client, bridge, "maxGasPerTx");
+  const signatures = await tryView<bigint>(client, bridge, "requiredSignatures");
+  return {
+    address: bridge,
+    requiredBlockConfirmations: confirmations?.toString() ?? null,
+    maxGasPerTx: maxGas?.toString() ?? null,
+    requiredSignatures: signatures?.toString() ?? null,
+    note: "Public AMB views on the mediator bridgeContract. Not a relay and not a transaction.",
   };
 }
 
@@ -330,6 +370,9 @@ function staticMediator(
     official: true,
     live: false,
     unavailableReason,
+    kindNote: spec.role.endsWith("_pls")
+      ? "Native PLS mediator. PLS is not an e* ERC-20. This read does not relay."
+      : "Token mediator. A bridged e* asset uses a different PulseChain address from the same-address state-fork copy. pHEX is the preferred HEX exception.",
   };
 }
 
@@ -444,7 +487,11 @@ function bridgeIdentity(input: {
   };
 }
 
-async function readLimits(client: PublicClient, token: Address) {
+async function readLimits(
+  client: PublicClient,
+  token: Address,
+  amount?: bigint,
+) {
   const daily = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "dailyLimit", [token]);
   const execution = await tryView<bigint>(
     client,
@@ -460,12 +507,48 @@ async function readLimits(client: PublicClient, token: Address) {
     "isTokenRegistered",
     [token],
   );
+  const shift = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "decimalShift", [token]);
+  const spent = await tryView<bigint>(
+    client,
+    HOME_TOKEN_MEDIATOR,
+    "totalSpentPerDay",
+    [token],
+  );
+  const executed = await tryView<bigint>(
+    client,
+    HOME_TOKEN_MEDIATOR,
+    "totalExecutedPerDay",
+    [token],
+  );
+  const day = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "getCurrentDay");
+  const within =
+    amount === undefined
+      ? undefined
+      : await tryView<boolean>(client, HOME_TOKEN_MEDIATOR, "withinLimit", [
+          token,
+          amount,
+        ]);
+  const withinExecution =
+    amount === undefined
+      ? undefined
+      : await tryView<boolean>(
+          client,
+          HOME_TOKEN_MEDIATOR,
+          "withinExecutionLimit",
+          [token, amount],
+        );
   if (
     daily === undefined &&
     execution === undefined &&
     min === undefined &&
     max === undefined &&
-    registered === undefined
+    registered === undefined &&
+    shift === undefined &&
+    spent === undefined &&
+    executed === undefined &&
+    day === undefined &&
+    within === undefined &&
+    withinExecution === undefined
   ) {
     return null;
   }
@@ -477,11 +560,32 @@ async function readLimits(client: PublicClient, token: Address) {
     executionDailyLimit: execution?.toString() ?? null,
     minPerTx: min?.toString() ?? null,
     maxPerTx: max?.toString() ?? null,
-    note: "Contract views on the PulseChain token mediator. Not a fee quote and not a transaction.",
+    decimalShift: shift?.toString() ?? null,
+    totalSpentPerDay: spent?.toString() ?? null,
+    totalExecutedPerDay: executed?.toString() ?? null,
+    currentDay: day?.toString() ?? null,
+    checkedAmount: amount?.toString() ?? null,
+    withinLimit: within ?? null,
+    withinExecutionLimit: withinExecution ?? null,
+    note: "Contract views on the PulseChain token mediator. Not a fee quote, relay, or transaction.",
   };
 }
 
-export async function bridgedTokenLookup(config: AppConfig, address: string) {
+export async function bridgedTokenLookup(
+  config: AppConfig,
+  address: string,
+  amount?: string,
+) {
+  let checkedAmount: bigint | undefined;
+  if (amount !== undefined) {
+    if (!/^\d+$/.test(amount)) {
+      throw new AppError(
+        "amount must be an integer string of token base units. It is a view check only and is not sent.",
+        "VALIDATION_ERROR",
+      );
+    }
+    checkedAmount = BigInt(amount);
+  }
   const query = getAddress(address);
   const catalog = catalogFor(query);
   const client = getPublicClient(config);
@@ -549,7 +653,7 @@ export async function bridgedTokenLookup(config: AppConfig, address: string) {
 
   const limits =
     ethereum && !ambiguous && !onChainError
-      ? await readLimits(client, ethereum)
+      ? await readLimits(client, ethereum, checkedAmount)
       : null;
 
   const phex =

@@ -45,6 +45,15 @@ const SEL = {
   min: "0xa4b1c243",
   max: "0x032f693f",
   registered: "0x26aa101f",
+  shift: "0xc279a2f0",
+  spent: "0x9b1b6107",
+  executed: "0xae163e29",
+  within: "0x10775238",
+  withinExec: "0x3a50bc87",
+  day: "0x3e6968b6",
+  confirmations: "0x3f0a9f65",
+  maxGas: "0xe5789d03",
+  signatures: "0x8d068043",
 } as const;
 
 type MapMode = "catalog" | "disagree" | "zero";
@@ -86,6 +95,14 @@ function callResult(to: string, data: string, mode: MapMode): string {
   if (sel === SEL.min) return word("1");
   if (sel === SEL.max) return word("1f4");
   if (sel === SEL.registered) return word("1");
+  if (sel === SEL.shift) return word("0");
+  if (sel === SEL.spent) return word("a");
+  if (sel === SEL.executed) return word("14");
+  if (sel === SEL.within || sel === SEL.withinExec) return word("1");
+  if (sel === SEL.day) return word("64");
+  if (sel === SEL.confirmations) return word("c");
+  if (sel === SEL.maxGas) return word("7a120");
+  if (sel === SEL.signatures) return word("1");
   if (sel === SEL.foreign) {
     if (mode === "zero") return word(ZERO);
     if (arg === BRIDGED_WETH_ADDRESS.toLowerCase()) return word(FORK_WETH_ADDRESS);
@@ -204,6 +221,13 @@ describe("omnibridge research tools", () => {
     }
     const token = pulse.find((row) => row.role === "pulsechain_token");
     expect(token?.mediatorContractOnOtherSide).toBe(OMNIBRIDGE_MEDIATORS[0].address);
+    expect(token?.kindNote).toMatch(/pHEX/);
+    expect(token?.amb?.requiredBlockConfirmations).toBe("12");
+    expect(token?.amb?.maxGasPerTx).toBe("500000");
+    expect(token?.amb?.requiredSignatures).toBe("1");
+    expect(token?.amb?.note).toMatch(/Not a relay/);
+    const pls = pulse.find((row) => row.role === "pulsechain_pls");
+    expect(pls?.kindNote).toMatch(/not an e\*/);
     const eth = info.mediators.filter((row) => row.chain === "ethereum");
     expect(eth).toHaveLength(2);
     for (const row of eth) {
@@ -273,6 +297,19 @@ describe("omnibridge research tools", () => {
     expect(weth.limits?.maxPerTx).toBe("500");
     expect(weth.limits?.isTokenRegistered).toBe(true);
     expect(weth.limits?.note).toMatch(/Not a fee quote/);
+    expect(weth.limits?.decimalShift).toBe("0");
+    expect(weth.limits?.totalSpentPerDay).toBe("10");
+    expect(weth.limits?.totalExecutedPerDay).toBe("20");
+    expect(weth.limits?.currentDay).toBe("100");
+    expect(weth.limits?.checkedAmount).toBeNull();
+    expect(weth.limits?.withinLimit).toBeNull();
+    expect(weth.limits?.withinExecutionLimit).toBeNull();
+    const limited = await bridgedTokenLookup(cfg, BRIDGED_WETH_ADDRESS, "1000");
+    expect(limited.limits?.checkedAmount).toBe("1000");
+    expect(limited.limits?.withinLimit).toBe(true);
+    expect(limited.limits?.withinExecutionLimit).toBe(true);
+    expect(limited.signing).toBe(false);
+    expect(limited.relay).toBe(false);
     expect(weth.ethereumRpc.configured).toBe(false);
     expect(weth.ethereumRpc.message).toBe(ETHEREUM_RPC_NOT_CONFIGURED);
 
@@ -365,6 +402,7 @@ describe("omnibridge research tools", () => {
     expect(Object.keys(schemas.get("omnibridge_info")?.shape ?? {})).toEqual([]);
     expect(Object.keys(schemas.get("bridged_token_lookup")?.shape ?? {})).toEqual([
       "address",
+      "amount",
     ]);
     expect(Object.keys(schemas.get("prepare_transaction")?.shape ?? {})).not.toContain(
       "chain",

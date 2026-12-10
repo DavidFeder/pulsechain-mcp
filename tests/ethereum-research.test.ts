@@ -48,6 +48,7 @@ import {
   ethereumExplorerRead,
 } from "../src/tools/chain/ethereumReads.js";
 import { getTokenOverviewSoft } from "../src/data/explorer.js";
+import { ethCheckAddressRisk } from "../src/tools/analytics/ethereumSurface.js";
 import { getHexGlobalState } from "../src/data/hexStake.js";
 import { getVerifiedEthereumClient } from "../src/data/rpc.js";
 import { ConfigError, ExplorerError } from "../src/utils/errors.js";
@@ -403,6 +404,55 @@ describe("Ethereum explorer", () => {
     expect(seen.some((url) => url.includes("scan.pulsechain.com"))).toBe(false);
     expect(JSON.stringify(result)).not.toMatch(/scan\.pulsechain\.com/);
   });
+
+  it("scores an address from the Ethereum explorer without PulseChain labels", async () => {
+    const seen: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        seen.push(String(input));
+        const url = String(input);
+        if (url.includes("getcontractcreation")) {
+          return new Response(
+            JSON.stringify({ status: "1", message: "OK", result: [] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            status: "1",
+            message: "OK",
+            result: [
+              {
+                from: "0x0000000000000000000000000000000000000002",
+                to: HEX,
+                value: "1",
+                timeStamp: "1700000000",
+                hash: `0x${"11".repeat(32)}`,
+                isError: "0",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    const row = await ethCheckAddressRisk(testAppConfig(), HEX, 5);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((url) => url.includes("eth.blockscout.com"))).toBe(true);
+    expect(seen.some((url) => url.includes("scan.pulsechain.com"))).toBe(false);
+    expect(row.chain).toBe("ethereum");
+    expect(row.signing).toBe(false);
+    expect(row.knownLabel).toMatchObject({
+      name: "HEX",
+      category: "ethereum_original",
+    });
+    expect(JSON.stringify(row.knownLabel)).not.toMatch(/core_token/);
+    expect(row.same_address_comparison).toMatchObject({
+      classification: "ethereum_original_and_pulsechain_state_fork",
+      pulsechain_state_fork_label: "pHEX",
+    });
+  });
 });
 
 describe("tool list and schemas", () => {
@@ -457,6 +507,11 @@ describe("tool list and schemas", () => {
       "blockscout_address_activity",
       "hex_global_state",
       "hex_stakes_for_address",
+      "get_wallet_balances",
+      "check_address_risk",
+      "get_deployer_reputation",
+      "get_funding_tree",
+      "get_holder_rank",
     ]) {
       expect(plain.names).toContain(name);
       expect(Object.keys(plain.schemas.get(name)?.shape ?? {})).toContain(
@@ -488,6 +543,10 @@ describe("tool list and schemas", () => {
                   ? { token: HEX, owner: OWNER, spender: OWNER }
                   : name === "hex_stakes_for_address"
                     ? { staker: OWNER }
+                : name === "get_deployer_reputation"
+                  ? { contractAddress: HEX }
+                  : name === "get_holder_rank"
+                    ? { token: HEX, address: OWNER }
                 : { address: OWNER },
       );
       expect(parsed?.success).toBe(true);

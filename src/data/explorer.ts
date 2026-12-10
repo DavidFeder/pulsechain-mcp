@@ -229,13 +229,14 @@ export async function getAccountInternalTxs(
 export async function getAccountTokenList(
   config: AppConfig,
   address: string,
+  read?: ExplorerGetOptions,
 ): Promise<unknown> {
   const addr = assertAddress(address);
   return explorerGet(config, {
     module: "account",
     action: "tokenlist",
     address: addr,
-  });
+  }, read);
 }
 
 // ---------------------------------------------------------------------------
@@ -270,6 +271,7 @@ export async function getTokenInfo(
 export async function getContractCreation(
   config: AppConfig,
   contractAddresses: string | string[],
+  read?: ExplorerGetOptions,
 ): Promise<unknown> {
   const list = (
     Array.isArray(contractAddresses) ? contractAddresses : [contractAddresses]
@@ -280,7 +282,7 @@ export async function getContractCreation(
     module: "contract",
     action: "getcontractcreation",
     contractaddresses: list,
-  });
+  }, read);
 }
 
 /**
@@ -308,13 +310,14 @@ export async function getTokenHoldersModule(
 export async function getTokenSupply(
   config: AppConfig,
   contractAddress: string,
+  read?: ExplorerGetOptions,
 ): Promise<unknown> {
   const addr = assertAddress(contractAddress);
   return explorerGet(config, {
     module: "stats",
     action: "tokensupply",
     contractaddress: addr,
-  });
+  }, read);
 }
 
 // ---------------------------------------------------------------------------

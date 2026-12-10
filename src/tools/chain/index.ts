@@ -629,9 +629,10 @@ export function registerChainTools(
       "Research-only status for the official PulseChain OmniBridge (bridge.pulsechain.com). " +
       "Returns the Ethereum and PulseChain token and PLS mediator addresses, whether implementation() " +
       "shows an upgradeable proxy, the mediator on the other side, and curated bridged-versus-state-fork " +
-      "pairs (e* vs the same-address copy, including the pHEX exception). Does not relay, sign, or send " +
-      "a bridge transaction. PulseChain mediators use the PulseChain RPC. Ethereum mediator live fields " +
-      "need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
+      "pairs (e* vs the same-address copy, including the pHEX exception), and public AMB views " +
+      "(required confirmations, max gas per tx, required signatures) on each mediator's bridge contract. " +
+      "Does not relay, sign, or send a bridge transaction. PulseChain mediators use the PulseChain RPC. " +
+      "Ethereum mediator live fields need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
     category: "chain",
     inputSchema: {},
     handler: async (_args, cfg) => ok(await omnibridgeInfo(cfg)),
@@ -644,15 +645,30 @@ export function registerChainTools(
       "Uses the PulseChain home mediator homeTokenAddress and foreignTokenAddress, and a curated map for " +
       "eWETH, eDAI, eUSDC, eUSDT, eWBTC, and eHEX when the mediator does not answer. Returns both addresses, " +
       "the label bridged via OmniBridge, and identity notes that separate the bridged token from the " +
-      "same-address state-fork copy (pHEX remains the preferred HEX). Does not relay or sign. Works with PulseChain RPC alone.",
+      "same-address state-fork copy (pHEX remains the preferred HEX). Optional amount is a base-unit view " +
+      "of withinLimit and withinExecutionLimit. It also reports decimal shift, spent and executed totals, " +
+      "and the mediator day. Does not relay or sign. Works with PulseChain RPC alone.",
     category: "chain",
     inputSchema: {
       address: addressSchema.describe(
         "Token address on Ethereum or PulseChain (the e* token or the Ethereum original)",
       ),
+      amount: z
+        .string()
+        .regex(/^\d+$/)
+        .optional()
+        .describe(
+          "Optional token base units. View-only withinLimit / withinExecutionLimit check. Not sent.",
+        ),
     },
     handler: async (args, cfg) =>
-      ok(await bridgedTokenLookup(cfg, String(args.address))),
+      ok(
+        await bridgedTokenLookup(
+          cfg,
+          String(args.address),
+          args.amount as string | undefined,
+        ),
+      ),
   });
 
   // Slim (default) hides the 15 deprecated pulsechain_* aliases.
