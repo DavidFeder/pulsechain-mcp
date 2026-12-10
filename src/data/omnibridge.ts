@@ -87,6 +87,14 @@ const MEDIATOR_ABI = parseAbi([
   "function failedMessageReceiver(bytes32) view returns (address)",
   "function failedMessageDataHash(bytes32) view returns (bytes32)",
   "function numMessagesSigned(bytes32) view returns (uint256)",
+  "function messageCallStatus(bytes32) view returns (bool)",
+  "function messageId() view returns (bytes32)",
+  "function owner() view returns (address)",
+  "function validatorCount() view returns (uint256)",
+  "function validators(uint256) view returns (address)",
+  "function rewardAddress() view returns (address)",
+  "function totalSupply() view returns (uint256)",
+  "function balanceOf(address) view returns (uint256)",
 ]);
 
 export const OMNIBRIDGE_MEDIATORS = [
@@ -218,10 +226,23 @@ export interface MediatorStatus {
     gasPrice: string | null;
     validatorContract: Address | null;
     deployedAtBlock: string | null;
+    owner: Address | null;
+    activeMessageId: Hex | null;
+    validators: AmbValidatorSet | null;
     note: string;
   };
   requestGasLimit?: string | null;
   feeManager?: Address | null;
+  feeManagerReward?: Address | null;
+}
+
+interface AmbValidatorSet {
+  contract: Address;
+  count: string | null;
+  requiredSignatures: string | null;
+  addresses: Address[];
+  truncated: boolean;
+  note: string;
 }
 
 function shortError(err: unknown): string {
@@ -335,6 +356,9 @@ async function readMediator(
   const feeManager = live
     ? nonZero(await tryView<Address>(client, address, "feeManagerContract"))
     : undefined;
+  const feeManagerReward = feeManager
+    ? nonZero(await tryView<Address>(client, feeManager, "rewardAddress"))
+    : undefined;
   const proxy = Boolean(implementation) || eip1967Proxy === true;
   let proxyKind = "not detected";
   if (eip1967Proxy) proxyKind = "eip1967";
@@ -366,6 +390,7 @@ async function readMediator(
     amb,
     requestGasLimit,
     feeManager,
+    feeManagerReward,
   };
 }
 
@@ -382,6 +407,11 @@ async function readAmb(client: PublicClient, bridge: Address) {
     await tryView<Address>(client, bridge, "validatorContract"),
   );
   const deployedAt = await tryView<bigint>(client, bridge, "deployedAtBlock");
+  const ambOwner = nonZero(await tryView<Address>(client, bridge, "owner"));
+  const activeMessage = nonZeroWord(
+    await tryView<Hex>(client, bridge, "messageId"),
+  );
+  const validators = validator ? await readValidators(client, validator) : null;
   return {
     address: bridge,
     requiredBlockConfirmations: confirmations?.toString() ?? null,
@@ -390,7 +420,44 @@ async function readAmb(client: PublicClient, bridge: Address) {
     gasPrice: gasPrice?.toString() ?? null,
     validatorContract: validator,
     deployedAtBlock: deployedAt?.toString() ?? null,
-    note: "Public AMB views on the mediator bridgeContract. Not a relay and not a transaction.",
+    owner: ambOwner,
+    activeMessageId: activeMessage,
+    validators,
+    note: "Public AMB views on the mediator bridgeContract, including the validator set. Not a relay and not a transaction.",
+  };
+}
+
+const VALIDATOR_LIST_CAP = 8n;
+
+async function readValidators(
+  client: PublicClient,
+  validator: Address,
+): Promise<AmbValidatorSet> {
+  const count = await tryView<bigint>(client, validator, "validatorCount");
+  const required = await tryView<bigint>(
+    client,
+    validator,
+    "requiredSignatures",
+  );
+  const addresses: Address[] = [];
+  let truncated = false;
+  if (count !== undefined && count > 0n) {
+    const shown = count > VALIDATOR_LIST_CAP ? VALIDATOR_LIST_CAP : count;
+    truncated = count > VALIDATOR_LIST_CAP;
+    for (let i = 0n; i < shown; i++) {
+      const addr = nonZero(
+        await tryView<Address>(client, validator, "validators", [i]),
+      );
+      if (addr) addresses.push(addr);
+    }
+  }
+  return {
+    contract: validator,
+    count: count?.toString() ?? null,
+    requiredSignatures: required?.toString() ?? null,
+    addresses,
+    truncated,
+    note: "Public validator set on the AMB validator contract. Not a signature and not a relay.",
   };
 }
 
@@ -404,6 +471,7 @@ export interface BridgeMessageStatus {
   failedReceiver: Address | null;
   failedDataHash: Hex | null;
   signaturesCollected: string | null;
+  executed: boolean | null;
   note: string;
 }
 
@@ -426,6 +494,9 @@ async function readMessageStatus(
   const signed = await tryView<bigint>(client, bridge, "numMessagesSigned", [
     messageId,
   ]);
+  const executed = await tryView<boolean>(client, bridge, "messageCallStatus", [
+    messageId,
+  ]);
   const hasStored = Boolean(stored && stored !== "0x" && stored.length > 2);
   const status =
     failedSender || failedReceiver ? "failed" : hasStored ? "stored" : "not_stored";
@@ -439,6 +510,7 @@ async function readMessageStatus(
     failedReceiver,
     failedDataHash,
     signaturesCollected: signed?.toString() ?? null,
+    executed: executed ?? null,
     note:
       status === "failed"
         ? "AMB records this id as a failed message. This read does not relay or retry it."
@@ -562,6 +634,7 @@ async function readMessages(
         failedReceiver: null,
         failedDataHash: null,
         signaturesCollected: null,
+        executed: null,
         note: shortError(err),
       });
     }
@@ -579,6 +652,7 @@ async function readMessages(
           failedReceiver: null,
           failedDataHash: null,
           signaturesCollected: null,
+          executed: null,
           note: ETHEREUM_RPC_NOT_CONFIGURED,
         });
       }
@@ -833,6 +907,15 @@ export async function bridgedTokenLookup(
     ethereum && !ambiguous && !onChainError
       ? await readLimits(client, ethereum, checkedAmount)
       : null;
+  const bridgedSupply =
+    pulsechain && !ambiguous && !onChainError
+      ? ((await tryView<bigint>(client, pulsechain, "totalSupply"))?.toString() ??
+        null)
+      : null;
+  const ethereumMediatorBalance =
+    ethereum && !ambiguous && !onChainError
+      ? await readEthereumMediatorBalance(config, ethereum)
+      : null;
 
   const phex =
     ethereum !== null && isAddressEqual(ethereum, getAddress(HEX_ADDRESS));
@@ -874,18 +957,116 @@ export async function bridgedTokenLookup(
       bridgedLabel: matched?.label ?? null,
     }),
     limits,
+    bridgedSupply,
+    ethereumMediatorBalance,
     ethereumRpc: config.ethereumConfigured
       ? {
           configured: true,
-          used: false,
-          message:
-            "The counterpart is read from the PulseChain home mediator. " +
-            "The Ethereum mediator bridgedTokenAddress is not the PulseChain e* token, so it is not used.",
+          used: ethereumMediatorBalance !== null,
+          message: ethereumMediatorBalance
+            ? "The counterpart is still read from the PulseChain home mediator. " +
+              "balanceOf the Ethereum token mediator is a separate view and is not the PulseChain e* balance."
+            : "The counterpart is read from the PulseChain home mediator. " +
+              "The Ethereum mediator bridgedTokenAddress is not the PulseChain e* token, so it is not used.",
         }
       : {
           configured: false,
           used: false,
           message: ETHEREUM_RPC_NOT_CONFIGURED,
         },
+  };
+}
+
+async function readEthereumMediatorBalance(config: AppConfig, token: Address) {
+  const mediator = OMNIBRIDGE_MEDIATORS[0].address;
+  if (!config.ethereumConfigured) return null;
+  try {
+    const ethClient = await getVerifiedEthereumClient(config);
+    const balance = await tryView<bigint>(ethClient, token, "balanceOf", [
+      mediator,
+    ]);
+    return {
+      mediator,
+      token,
+      balance: balance?.toString() ?? null,
+      note: "ERC-20 balanceOf the Ethereum token mediator for the Ethereum original. This is not the PulseChain e* balance and not a relay.",
+    };
+  } catch (err) {
+    return {
+      mediator,
+      token,
+      balance: null,
+      note: shortError(err),
+    };
+  }
+}
+
+const ETHEREUM_TOKEN_MEDIATOR = OMNIBRIDGE_MEDIATORS[0].address;
+
+/**
+ * Point-in-time balances for the curated e* map.
+ * Ethereum side is balanceOf the Ethereum token mediator.
+ * PulseChain side is totalSupply of the bridged token.
+ * Neither figure is inflow, outflow, or a transaction.
+ */
+export async function curatedBridgeBalances(config: AppConfig) {
+  const base = {
+    chain: "ethereum" as const,
+    chainId: 1 as const,
+    researchOnly: true as const,
+    signing: false as const,
+    relay: false as const,
+    officialUrl: OMNIBRIDGE_URL,
+    mediator: ETHEREUM_TOKEN_MEDIATOR,
+    inflow_usd: null,
+    outflow_usd: null,
+    net_flow_usd: null,
+    daily: [] as const,
+    method:
+      "ERC-20 balanceOf(Ethereum token mediator) and totalSupply(PulseChain bridged token)",
+    limitations: [
+      "Point-in-time balances only. Daily inflow and outflow are not available from these views.",
+      "The Ethereum mediator bridgedTokenAddress is not the PulseChain e* token and is not used.",
+    ],
+  };
+  let ethClient: PublicClient;
+  try {
+    ethClient = await getVerifiedEthereumClient(config);
+  } catch (err) {
+    return {
+      ...base,
+      assets: [],
+      error: shortError(err),
+      confidence: "low" as const,
+      note: "Ethereum RPC did not answer. No balances were invented. This is not a relay.",
+    };
+  }
+  const pulse = getPublicClient(config);
+  const assets = [];
+  for (const row of BRIDGED_TOKEN_CATALOG) {
+    const locked = await tryView<bigint>(ethClient, row.ethereum, "balanceOf", [
+      ETHEREUM_TOKEN_MEDIATOR,
+    ]);
+    const supply = await tryView<bigint>(pulse, row.pulsechain, "totalSupply");
+    const phex = isAddressEqual(row.ethereum, getAddress(HEX_ADDRESS));
+    assets.push({
+      label: row.label,
+      ethereum: row.ethereum,
+      pulsechainStateFork: row.ethereum,
+      pulsechainBridged: row.pulsechain,
+      phexException: phex,
+      lockedOnEthereumMediator: locked?.toString() ?? null,
+      bridgedTotalSupply: supply?.toString() ?? null,
+      note: phex
+        ? "Locked balance is Ethereum HEX held by the Ethereum token mediator. On PulseChain that same address is pHEX, the preferred HEX. eHEX is the bridged token at the other address. This is not a relay."
+        : "Locked balance is the Ethereum original held by the Ethereum token mediator. The same address on PulseChain is the state-fork copy. The bridged e* token is the other address. This is not a relay.",
+    });
+  }
+  return {
+    ...base,
+    assets,
+    error: null,
+    confidence: "medium" as const,
+    note: "Research read of the curated OmniBridge pairs. pHEX remains the preferred HEX exception. e* stays the bridged token. This is not a relay.",
   };
 }

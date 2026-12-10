@@ -18,6 +18,7 @@ import { getVerifiedEthereumClient } from "../../data/rpc.js";
 import { parseResearchChain } from "../../data/researchChain.js";
 import { researchChainField } from "../researchChainField.js";
 import {
+  getEthereumHexStakeSummary,
   getHexStakeSummary,
   HEX_STAKE_SUMMARY_TOOL_DESCRIPTION,
 } from "../../data/hexStakeSummary.js";
@@ -137,7 +138,7 @@ export function registerTierBTools(
       "via multi-RPC. Default contract=phex (state-fork stakeable HEX). " +
       "eHEX is bridged ERC-20 only — soft-fails with clear note. source=hex-rpc. " +
       "Not a price oracle. Read-only; never starts/ends stakes. " +
-      "Optional chain=ethereum reads original HEX stakes at the same address (research-only, no signing). hex_stake_summary stays PulseChain pHEX only.",
+      "Optional chain=ethereum reads original HEX stakes at the same address (research-only, no signing). hex_stake_summary with chain=ethereum is that same HEX summary; omit chain and it stays PulseChain pHEX.",
     category: "analytics",
     inputSchema: {
       contract: z
@@ -239,7 +240,7 @@ export function registerTierBTools(
     category: "analytics",
     inputSchema: {
       address: addressSchema.describe(
-        "Staker address. PulseChain pHEX stakes only, not Ethereum eHEX stakes.",
+        "Staker address. Omit chain for PulseChain pHEX. chain=ethereum reads original HEX, not bridged eHEX.",
       ),
       endingWithinDays: z
         .number()
@@ -256,8 +257,17 @@ export function registerTierBTools(
         .describe(
           "Include stakes already ended on-chain (unlockedDay != 0). Default false.",
         ),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await getEthereumHexStakeSummary(cfg, String(args.address), {
+            endingWithinDays: (args.endingWithinDays as number | undefined) ?? 30,
+            includeEnded: args.includeEnded === true,
+          }),
+        );
+      }
       const result = await getHexStakeSummary(cfg, String(args.address), {
         endingWithinDays: (args.endingWithinDays as number | undefined) ?? 30,
         includeEnded: args.includeEnded === true,
