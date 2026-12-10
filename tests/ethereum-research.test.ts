@@ -40,10 +40,16 @@ import {
   ethEstimateGas,
   ethGetBalance,
   ethGetLogs,
+  ethGetPortfolio,
+  ethGetTokenAllowance,
   ethGetTokenBalance,
   ethGetTransactionHistory,
   ethMulticall,
+  ethereumExplorerRead,
 } from "../src/tools/chain/ethereumReads.js";
+import { getTokenOverviewSoft } from "../src/data/explorer.js";
+import { getHexGlobalState } from "../src/data/hexStake.js";
+import { getVerifiedEthereumClient } from "../src/data/rpc.js";
 import { ConfigError, ExplorerError } from "../src/utils/errors.js";
 import { stripSecrets } from "../src/utils/safety.js";
 import { testAppConfig } from "./helpers/appConfig.js";
@@ -149,6 +155,21 @@ describe("same-address notes", () => {
     expect(hex.pulsechain_bridged.label).toBe("eHEX");
     expect(hex.pulsechain_bridged.address).toBe(EHEX_ADDRESS);
     expect(hex.ep_guidance).toMatch(/pHEX/);
+    expect(hex).toMatchObject({
+      classification: "ethereum_original_and_pulsechain_state_fork",
+    });
+    const hexRow = hex as {
+      counterparts: {
+        ethereum_original: string;
+        pulsechain_state_fork: string;
+        pulsechain_bridged: string;
+      };
+    };
+    expect(hexRow.counterparts.ethereum_original.toLowerCase()).toBe(HEX.toLowerCase());
+    expect(hexRow.counterparts.pulsechain_state_fork.toLowerCase()).toBe(
+      HEX.toLowerCase(),
+    );
+    expect(hexRow.counterparts.pulsechain_bridged).toBe(EHEX_ADDRESS);
 
     const bridged = compareResearchAddress(EHEX_ADDRESS) as {
       phex_exception: boolean;
@@ -156,6 +177,7 @@ describe("same-address notes", () => {
       phex_note: string;
     };
     expect(bridged.phex_exception).toBe(true);
+    expect(bridged).toMatchObject({ classification: "pulsechain_bridged" });
     expect(bridged.ethereum_original.address.toLowerCase()).toBe(HEX.toLowerCase());
     expect(bridged.phex_note).toMatch(/preferred HEX/);
 
@@ -254,6 +276,55 @@ describe("Ethereum reads use a separate RPC pool", () => {
     expect(comparison.pulsechain_bridged_label).toBe("eHEX");
     expect(getMultiRpcState()).toBeNull();
   });
+
+  it("reads an Ethereum portfolio and allowance without touching PulseChain", async () => {
+    const { encodeAbiParameters } = await import("viem");
+    const word = (value: string | number | bigint, type: string) =>
+      encodeAbiParameters([{ type }], [value as never]);
+    const urls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      urls.push(String(input));
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        method?: string;
+        params?: [{ data?: string }];
+      };
+      if (body.method === "eth_chainId") return jsonRpc("0x1");
+      if (body.method === "eth_getBalance") return jsonRpc("0xde0b6b3a7640000");
+      const data = body.params?.[0]?.data ?? "";
+      if (data.startsWith("0x70a08231")) return jsonRpc(word(1000n, "uint256"));
+      if (data.startsWith("0xdd62ed3e")) return jsonRpc(word(7n, "uint256"));
+      if (data.startsWith("0x06fdde03")) return jsonRpc(word("HEX", "string"));
+      if (data.startsWith("0x95d89b41")) return jsonRpc(word("HEX", "string"));
+      if (data.startsWith("0x313ce567")) return jsonRpc(word(8, "uint8"));
+      return jsonRpc("0x");
+    });
+    resetRpcClient();
+    setMultiRpcFetch(fetchMock as unknown as typeof fetch, "ethereum");
+    const cfg = testAppConfig();
+    const portfolio = await ethGetPortfolio(cfg, OWNER, ["HEX"], false);
+    expect(portfolio.chainId).toBe(1);
+    expect(portfolio.signing).toBe(false);
+    expect(portfolio.native).toBeNull();
+    expect(portfolio.tokenCount).toBe(1);
+    expect(portfolio.tokens[0]?.symbol).toBe("HEX");
+    expect(portfolio.tokens[0]?.balanceRaw).toBe("1000");
+    const allowance = await ethGetTokenAllowance(cfg, "HEX", OWNER, OWNER);
+    expect(allowance.allowanceRaw).toBe("7");
+    expect(allowance.signing).toBe(false);
+    expect(allowance.chain).toBe("ethereum");
+    expect(urls.some((url) => url.includes("rpc.pulsechain.com"))).toBe(false);
+
+    const hexState = await getHexGlobalState(
+      cfg,
+      "phex",
+      await getVerifiedEthereumClient(cfg),
+    );
+    expect(hexState.ok).toBe(false);
+    if (!hexState.ok) {
+      expect(hexState.contract?.label).toBe("HEX");
+      expect(hexState).toMatchObject({ chain: "ethereum", signing: false });
+    }
+  });
 });
 
 describe("Ethereum explorer", () => {
@@ -309,6 +380,29 @@ describe("Ethereum explorer", () => {
     });
     expect(row).toEqual([{ hash: "0xabc" }]);
   });
+
+  it("sends blockscout overview reads to the Ethereum explorer", async () => {
+    const seen: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        seen.push(String(input));
+        return new Response(
+          JSON.stringify({ status: "0", message: "NOTOK", result: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    const cfg = testAppConfig();
+    const result = await getTokenOverviewSoft(cfg, HEX, {
+      holderLimit: 1,
+      ...ethereumExplorerRead(cfg),
+    });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((url) => url.includes("eth.blockscout.com"))).toBe(true);
+    expect(seen.some((url) => url.includes("scan.pulsechain.com"))).toBe(false);
+    expect(JSON.stringify(result)).not.toMatch(/scan\.pulsechain\.com/);
+  });
 });
 
 describe("tool list and schemas", () => {
@@ -347,6 +441,8 @@ describe("tool list and schemas", () => {
     for (const name of [
       "get_balance",
       "get_token_balance",
+      "get_token_allowance",
+      "get_portfolio",
       "get_token_info",
       "read_contract",
       "get_block",
@@ -356,6 +452,11 @@ describe("tool list and schemas", () => {
       "get_gas_price",
       "estimate_gas",
       "blockscout_event_logs",
+      "blockscout_token_overview",
+      "blockscout_contract_abi",
+      "blockscout_address_activity",
+      "hex_global_state",
+      "hex_stakes_for_address",
     ]) {
       expect(plain.names).toContain(name);
       expect(Object.keys(plain.schemas.get(name)?.shape ?? {})).toContain(
@@ -366,7 +467,8 @@ describe("tool list and schemas", () => {
         name === "get_block" ||
           name === "get_gas_price" ||
           name === "estimate_gas" ||
-          name === "blockscout_event_logs"
+          name === "blockscout_event_logs" ||
+          name === "hex_global_state"
           ? {}
           : name === "get_transaction"
             ? { hash: txHash }
@@ -376,10 +478,16 @@ describe("tool list and schemas", () => {
                 abi: "function decimals() view returns (uint8)",
                 functionName: "decimals",
               }
-            : name === "get_token_info"
+            : name === "get_token_info" || name === "blockscout_contract_abi"
               ? { address: HEX }
+              : name === "blockscout_token_overview"
+                ? { contractAddress: HEX }
               : name === "get_token_balance"
                 ? { address: OWNER, token: HEX }
+                : name === "get_token_allowance"
+                  ? { token: HEX, owner: OWNER, spender: OWNER }
+                  : name === "hex_stakes_for_address"
+                    ? { staker: OWNER }
                 : { address: OWNER },
       );
       expect(parsed?.success).toBe(true);
@@ -396,7 +504,7 @@ describe("tool list and schemas", () => {
       "prepare_transaction",
       "prepare_swap",
       "pulsex_quote",
-      "get_portfolio",
+      "hex_stake_summary",
     ]) {
       const shape = schemas.get(name)?.shape ?? {};
       expect(Object.keys(shape), name).not.toContain("chain");

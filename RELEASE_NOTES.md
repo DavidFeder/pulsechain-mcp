@@ -1,3 +1,16 @@
+# Release notes — pulsechain-mcp 1.2.1
+
+## What shipped (1.2.1)
+
+- `chain=ethereum` on `get_portfolio`, `get_token_allowance`, `blockscout_token_overview`, `blockscout_contract_abi`, `blockscout_address_activity`, `hex_global_state`, and `hex_stakes_for_address`. Public Ethereum RPC and explorer defaults are unchanged. Omit `chain` and the PulseChain call is the same as 1.2.0.
+- `get_portfolio` on Ethereum defaults to native ETH plus DAI, HEX, USDC, USDT, WETH, and WBTC (the Ethereum originals). `hex_stake_summary` stays PulseChain pHEX only.
+- `omnibridge_info` includes the curated bridged-versus-state-fork pairs. `bridged_token_lookup` and `get_token_info` `crossChain=true` state which address is the Ethereum original, which is the same-address state-fork copy, and which is the bridged e* asset. pHEX remains the preferred HEX exception. e* stays bridged. p* stays the state-fork copy.
+- No Ethereum signing, bridge relay, or transaction construction. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
+## About
+
+Repository topics: pulsechain, mcp, web3, defi, hex, and pulsex.
+
 # Release notes — pulsechain-mcp 1.2.0
 
 ## What shipped (1.2.0)
@@ -152,8 +165,3 @@ Tags **v1.0.0**–**v1.0.8** remain historical; **v1.0.9** is this release.
 ## Operator-trust reminder
 
 Funding the agent is authorization. Fund only what you accept the agent may spend. Prefer small balances + kill_switch.
-
-## Tag / about topics
-
-1. Confirm tags: **`v1.0.0`**–**`v1.0.8`** untouched; **`v1.0.9`** on this release commit.
-2. About / topics: pulsechain, mcp, web3, defi, phiat, piteas (operator choice).

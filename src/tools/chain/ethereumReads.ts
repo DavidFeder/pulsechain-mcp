@@ -27,15 +27,18 @@ import {
   getTokenInfo,
 } from "../../data/explorer.js";
 import {
+  ETHEREUM_EP_GUIDANCE,
   ETHEREUM_RESEARCH_NOTE,
+  SAME_ADDRESS_DISTINCTION,
   ethereumPairByAddress,
+  ethereumPortfolioDefaults,
   ethereumSameAddressFields,
   resolveEthereumToken,
 } from "../../data/researchChain.js";
 import { getVerifiedEthereumClient } from "../../data/rpc.js";
 import { normalizeAbi, normalizeArgs } from "./operations.js";
 
-function explorerRead(config: AppConfig) {
+export function ethereumExplorerRead(config: AppConfig) {
   const targets = ethereumReadTargets(config);
   return {
     explorerApi: targets.explorerApi,
@@ -182,6 +185,225 @@ export async function ethGetTokenBalance(
   }
 }
 
+function assembleEthereumToken(input: {
+  owner: `0x${string}`;
+  address: `0x${string}`;
+  resolvedFrom: "address" | "symbol" | "default";
+  balanceRaw: string;
+  balanceOk: boolean;
+  name?: string;
+  symbol?: string;
+  decimals?: number;
+}) {
+  const pair = ethereumPairByAddress(input.address);
+  const decimals = input.decimals ?? pair?.decimals ?? 18;
+  return {
+    owner: input.owner,
+    token: input.address,
+    name: input.name ?? pair?.asset ?? "Unknown",
+    symbol: input.symbol ?? pair?.ethereumSymbol ?? "UNKNOWN",
+    decimals,
+    balanceRaw: input.balanceOk ? input.balanceRaw : "0",
+    balanceFormatted: formatUnits(
+      BigInt(input.balanceOk ? input.balanceRaw : "0"),
+      decimals,
+    ),
+    balanceOk: input.balanceOk,
+    kind: "erc20" as const,
+    resolvedFrom: input.resolvedFrom,
+    ...(input.balanceOk ? {} : { balanceError: "balance_read_failed" as const }),
+    ...ethereumSameAddressFields(input.address),
+  };
+}
+
+/**
+ * Native ETH plus Ethereum-original ERC-20 balances.
+ * Default list is DAI, HEX, USDC, USDT, WETH, and WBTC. No signing.
+ */
+export async function ethGetPortfolio(
+  config: AppConfig,
+  owner: string,
+  tokens?: string[],
+  includeNative = true,
+) {
+  const ownerAddr = assertAddress(owner);
+  const resolved =
+    tokens && tokens.length > 0
+      ? tokens.map((token) => resolveEthereumToken(token))
+      : ethereumPortfolioDefaults().map((token) => ({
+          address: token.address,
+          resolvedFrom: "default" as const,
+          symbol: token.symbol,
+          decimalsHint: token.decimals,
+        }));
+  const unique = [
+    ...new Map(resolved.map((token) => [token.address.toLowerCase(), token])).values(),
+  ];
+  try {
+    const client = await ethClient(config);
+    const nativeBalance = includeNative
+      ? await client.getBalance({ address: ownerAddr })
+      : null;
+    let rows: ReturnType<typeof assembleEthereumToken>[] | undefined;
+    try {
+      const results = await client.multicall({
+        allowFailure: true,
+        contracts: unique.flatMap((token) => [
+          {
+            address: token.address,
+            abi: erc20Abi,
+            functionName: "balanceOf" as const,
+            args: [ownerAddr] as const,
+          },
+          {
+            address: token.address,
+            abi: erc20Abi,
+            functionName: "decimals" as const,
+          },
+          {
+            address: token.address,
+            abi: erc20Abi,
+            functionName: "symbol" as const,
+          },
+          {
+            address: token.address,
+            abi: erc20Abi,
+            functionName: "name" as const,
+          },
+        ]),
+      });
+      rows = unique.map((token, index) => {
+        const base = index * 4;
+        const balance = results[base];
+        const decimals = results[base + 1];
+        const symbol = results[base + 2];
+        const name = results[base + 3];
+        const balanceOk = balance?.status === "success";
+        return assembleEthereumToken({
+          owner: ownerAddr,
+          address: token.address,
+          resolvedFrom: token.resolvedFrom,
+          balanceRaw: balanceOk ? (balance.result as bigint).toString() : "0",
+          balanceOk,
+          decimals:
+            decimals?.status === "success" ? Number(decimals.result) : token.decimalsHint,
+          symbol:
+            symbol?.status === "success" ? String(symbol.result) : token.symbol,
+          name: name?.status === "success" ? String(name.result) : undefined,
+        });
+      });
+    } catch {
+      rows = undefined;
+    }
+    if (rows?.some((row) => row.balanceOk === false)) {
+      rows = undefined;
+    }
+    if (!rows) {
+      rows = [];
+      for (const token of unique) {
+        try {
+          const [balance, name, symbol, decimals] = await Promise.all([
+            client.readContract({
+              address: token.address,
+              abi: erc20Abi,
+              functionName: "balanceOf",
+              args: [ownerAddr],
+            }),
+            readErc20String(client, token.address, "name"),
+            readErc20String(client, token.address, "symbol"),
+            readErc20Decimals(client, token.address),
+          ]);
+          rows.push(
+            assembleEthereumToken({
+              owner: ownerAddr,
+              address: token.address,
+              resolvedFrom: token.resolvedFrom,
+              balanceRaw: (balance as bigint).toString(),
+              balanceOk: true,
+              name,
+              symbol,
+              decimals: decimals ?? token.decimalsHint,
+            }),
+          );
+        } catch {
+          rows.push(
+            assembleEthereumToken({
+              owner: ownerAddr,
+              address: token.address,
+              resolvedFrom: token.resolvedFrom,
+              balanceRaw: "0",
+              balanceOk: false,
+              symbol: token.symbol,
+              decimals: token.decimalsHint,
+            }),
+          );
+        }
+      }
+    }
+    return {
+      owner: ownerAddr,
+      chain: "ethereum" as const,
+      chainId: ETHEREUM_CHAIN_ID,
+      researchOnly: true,
+      signing: false,
+      native: nativeBalance
+        ? {
+            kind: "native" as const,
+            symbol: ETHEREUM_NATIVE_SYMBOL,
+            decimals: ETHEREUM_NATIVE_DECIMALS,
+            balanceWei: nativeBalance.toString(),
+            balanceFormatted: formatEther(nativeBalance),
+            address: ownerAddr,
+          }
+        : null,
+      tokens: rows,
+      tokenCount: rows.length,
+      identity_note: `${SAME_ADDRESS_DISTINCTION} ${ETHEREUM_EP_GUIDANCE}`,
+      note: ETHEREUM_RESEARCH_NOTE,
+    };
+  } catch (err) {
+    throw wrapRpc(err, config);
+  }
+}
+
+export async function ethGetTokenAllowance(
+  config: AppConfig,
+  token: string,
+  owner: string,
+  spender: string,
+) {
+  const tokenResolved = resolveEthereumToken(token);
+  const ownerAddr = assertAddress(owner);
+  const spenderAddr = assertAddress(spender);
+  try {
+    const client = await ethClient(config);
+    const allowance = await client.readContract({
+      address: tokenResolved.address,
+      abi: erc20Abi,
+      functionName: "allowance",
+      args: [ownerAddr, spenderAddr],
+    });
+    const decimals =
+      (await readErc20Decimals(client, tokenResolved.address)) ??
+      tokenResolved.decimalsHint ??
+      null;
+    return {
+      token: tokenResolved.address,
+      owner: ownerAddr,
+      spender: spenderAddr,
+      allowanceRaw: allowance.toString(),
+      decimals,
+      allowanceFormatted:
+        decimals === null ? null : formatUnits(allowance, decimals),
+      resolvedFrom: tokenResolved.resolvedFrom,
+      ...ethereumSameAddressFields(tokenResolved.address),
+      note: `ERC-20 allowance on Ethereum mainnet. Nothing is approved or sent. ${ETHEREUM_RESEARCH_NOTE}`,
+    };
+  } catch (err) {
+    throw wrapRpc(err, config);
+  }
+}
+
 function explorerTokenFields(value: unknown): {
   name?: string;
   symbol?: string;
@@ -204,7 +426,7 @@ function explorerTokenFields(value: unknown): {
 export async function ethGetTokenInfo(config: AppConfig, address: string) {
   const addr = assertAddress(address);
   const targets = ethereumReadTargets(config);
-  const read = explorerRead(config);
+  const read = ethereumExplorerRead(config);
   let name: string | undefined;
   let symbol: string | undefined;
   let decimals: number | undefined;
@@ -361,7 +583,7 @@ export async function ethGetTransactionHistory(
       page,
       offset,
       "desc",
-      explorerRead(config),
+      ethereumExplorerRead(config),
     );
     return {
       address: addr,
@@ -404,7 +626,7 @@ export async function ethGetTokenTransfers(
       contractAddress,
       page,
       offset,
-      ...explorerRead(config),
+      ...ethereumExplorerRead(config),
     });
     return {
       address: addr,

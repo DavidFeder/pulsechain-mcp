@@ -82,16 +82,19 @@ Resource: `pulsechain://tokens/core` embeds dual-DAI and token-origin guidance.
 
 ## Same address on Ethereum (optional research)
 
-`chain=ethereum` on `get_balance`, `get_token_balance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction`, `get_transaction_history`, `get_token_transfers`, `get_gas_price`, `estimate_gas`, and `blockscout_event_logs` reads Ethereum mainnet (chain 1). It does not sign. PulseChain calls that omit `chain` are unchanged, including symbol rules below. `ETHEREUM_*` is not required for those PulseChain calls.
+`chain=ethereum` reads Ethereum mainnet (chain 1) on `get_balance`, `get_portfolio`, `get_token_balance`, `get_token_allowance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction`, `get_transaction_history`, `get_token_transfers`, `get_gas_price`, `estimate_gas`, `blockscout_token_overview`, `blockscout_contract_abi`, `blockscout_address_activity`, `blockscout_event_logs`, `hex_global_state`, and `hex_stakes_for_address`. It does not sign. PulseChain calls that omit `chain` are unchanged, including symbol rules below. `ETHEREUM_*` is not required for those PulseChain calls. `hex_stake_summary` stays PulseChain pHEX only.
 
 | Ask | Tool |
 |-----|------|
-| Ethereum balance | `get_balance` with `chain=ethereum` |
+| Ethereum balance or portfolio | `get_balance` or `get_portfolio` with `chain=ethereum` |
+| Ethereum allowance | `get_token_allowance` with `chain=ethereum` |
+| Ethereum explorer metadata or ABI | `blockscout_token_overview`, `blockscout_contract_abi`, `blockscout_address_activity` with `chain=ethereum` |
+| Ethereum HEX stakes | `hex_global_state` or `hex_stakes_for_address` with `chain=ethereum` (same address as pHEX) |
 | Same address, state-fork vs e* | `get_token_info` with `crossChain=true` (no RPC). Example: `0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39` |
-| Official bridge mediators | `omnibridge_info` |
-| Bridged counterpart | `bridged_token_lookup` — both addresses and the label **bridged via OmniBridge** |
+| Official bridge mediators and curated pairs | `omnibridge_info` |
+| Bridged counterpart | `bridged_token_lookup` — both addresses, the label **bridged via OmniBridge**, and state-fork vs e* notes |
 
-`get_token_info` with `crossChain=true` reports the PulseChain state-fork copy, any known bridged e* counterpart, and the pHEX preferred-HEX exception. It does not call an RPC, so it still works when only one chain is configured. `omnibridge_info` and `bridged_token_lookup` read the PulseChain home mediator. If Ethereum RPC is not configured, they still return and say so. They do not relay or sign.
+`get_token_info` with `crossChain=true` reports `classification`, the PulseChain state-fork copy, any known bridged e* counterpart, and the pHEX preferred-HEX exception. It does not call an RPC, so it still works when only one chain is configured. `omnibridge_info` lists mediators and the curated pairs with no extra RPC for those pairs. `bridged_token_lookup` reads the PulseChain home mediator and returns the same three-way identity. If Ethereum RPC is not configured, they still return and say so. They do not relay or sign.
 
 When both chains are in play, the same `0x` is not the same asset:
 

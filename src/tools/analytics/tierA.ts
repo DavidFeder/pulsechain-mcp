@@ -33,12 +33,15 @@ import {
   type SwitchQuoteData,
 } from "../../data/switch.js";
 import { explorerUiHost, tokenLabelFields } from "../../constants.js";
-import { parseResearchChain } from "../../data/researchChain.js";
+import {
+  ethereumSameAddressFields,
+  parseResearchChain,
+} from "../../data/researchChain.js";
 import { mainnetOnlyAggregatorWarnings } from "../../data/rpc.js";
 import type { AppConfig } from "../../types.js";
 import { ok } from "../../utils/result.js";
 import { registerTool } from "../define.js";
-import { ethGetLogs } from "../chain/ethereumReads.js";
+import { ethGetLogs, ethereumExplorerRead } from "../chain/ethereumReads.js";
 import { researchChainField } from "../researchChainField.js";
 
 const addressSchema = z
@@ -77,7 +80,8 @@ export function registerTierATools(
       "Richer BlockScout token overview for a PRC-20: metadata, supply/holders counters, " +
       "and a top-holders sample when available. Public " +
       `${explorerUiHost(config.explorerApi)} (v1+v2); ` +
-      "fail-soft with source labels. Not a price oracle.",
+      "fail-soft with source labels. Not a price oracle. " +
+      "Optional chain=ethereum uses the Ethereum explorer (research-only, no signing).",
     category: "analytics",
     inputSchema: {
       contractAddress: addressSchema.describe("Token contract address"),
@@ -88,11 +92,23 @@ export function registerTierATools(
         .max(50)
         .default(10)
         .describe("Max top holders to include (default 10)"),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
       const contractAddress = String(args.contractAddress);
+      const holderLimit = (args.holderLimit as number | undefined) ?? 10;
+      if (parseResearchChain(args.chain) === "ethereum") {
+        const result = await getTokenOverviewSoft(cfg, contractAddress, {
+          holderLimit,
+          ...ethereumExplorerRead(cfg),
+        });
+        return ok({
+          ...result,
+          ...ethereumSameAddressFields(contractAddress),
+        });
+      }
       const result = await getTokenOverviewSoft(cfg, contractAddress, {
-        holderLimit: (args.holderLimit as number | undefined) ?? 10,
+        holderLimit,
       });
       const identity = tokenLabelFields(contractAddress) ?? {};
       return ok({ ...result, ...identity });
@@ -104,13 +120,24 @@ export function registerTierATools(
     name: "blockscout_contract_abi",
     description:
       "Fetch verified contract ABI (+ light verification meta) from BlockScout. " +
-      "Fail-soft when unverified or explorer errors. source=blockscout.",
+      "Fail-soft when unverified or explorer errors. source=blockscout. " +
+      "Optional chain=ethereum uses the Ethereum explorer (research-only, no signing).",
     category: "analytics",
     inputSchema: {
       address: addressSchema.describe("Contract address"),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
-      const result = await getContractAbiSoft(cfg, String(args.address));
+      const address = String(args.address);
+      if (parseResearchChain(args.chain) === "ethereum") {
+        const result = await getContractAbiSoft(
+          cfg,
+          address,
+          ethereumExplorerRead(cfg),
+        );
+        return ok({ ...result, ...ethereumSameAddressFields(address) });
+      }
+      const result = await getContractAbiSoft(cfg, address);
       return ok(result);
     },
   });
@@ -120,7 +147,8 @@ export function registerTierATools(
     name: "blockscout_address_activity",
     description:
       "Recent ERC-20 token transfers and internal transactions for an address " +
-      "(BlockScout samples). Fail-soft; paginated. Prefer over scraping HTML.",
+      "(BlockScout samples). Fail-soft; paginated. Prefer over scraping HTML. " +
+      "Optional chain=ethereum uses the Ethereum explorer (research-only, no signing).",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
@@ -133,14 +161,24 @@ export function registerTierATools(
         .boolean()
         .default(true)
         .describe("Include internal txs (default true)"),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
-      const result = await getAddressActivitySoft(cfg, String(args.address), {
+      const address = String(args.address);
+      const activity = {
         page: (args.page as number | undefined) ?? 1,
         offset: (args.offset as number | undefined) ?? 10,
         contractAddress: args.contractAddress as string | undefined,
         includeInternal: args.includeInternal !== false,
-      });
+      };
+      if (parseResearchChain(args.chain) === "ethereum") {
+        const result = await getAddressActivitySoft(cfg, address, {
+          ...activity,
+          ...ethereumExplorerRead(cfg),
+        });
+        return ok({ ...result, ...ethereumSameAddressFields(address) });
+      }
+      const result = await getAddressActivitySoft(cfg, address, activity);
       return ok(result);
     },
   });

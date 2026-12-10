@@ -25,6 +25,8 @@ import {
   ethGetBalance,
   ethGetBlock,
   ethGetGasInfo,
+  ethGetPortfolio,
+  ethGetTokenAllowance,
   ethGetTokenBalance,
   ethGetTokenTransfers,
   ethGetTransaction,
@@ -155,7 +157,8 @@ export function registerChainTools(
     description:
       "Multi-token balances for an address via multicall. Defaults to core PulseChain tokens " +
       "(WPLS, HEX, PLSX, INC, bridged DAI, USDC, USDT) plus native PLS. " +
-      "Symbol DAI is bridged stable only; forked pDAI is labeled when its address appears.",
+      "Symbol DAI is bridged stable only; forked pDAI is labeled when its address appears. " +
+      "Optional chain=ethereum reads native ETH plus Ethereum originals (DAI, HEX, USDC, USDT, WETH, WBTC) through Multicall3. Research-only, no signing. Omitted chain stays the PulseChain portfolio.",
     category: "chain",
     inputSchema: {
       address: addressSchema,
@@ -163,22 +166,28 @@ export function registerChainTools(
         .array(tokenRefSchema)
         .max(50)
         .optional()
-        .describe("Optional token list; defaults to core tokens"),
+        .describe(
+          "Optional token list. PulseChain defaults are core tokens. chain=ethereum defaults are the Ethereum originals (DAI, HEX, USDC, USDT, WETH, WBTC).",
+        ),
       includeNative: z
         .boolean()
         .optional()
         .default(true)
-        .describe("Include native PLS balance (default true)"),
+        .describe("Include native PLS, or native ETH when chain=ethereum (default true)"),
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(
-        await opGetPortfolio(
-          cfg,
-          args.address as string,
-          args.tokens as string[] | undefined,
-          args.includeNative !== false,
-        ),
-      ),
+    handler: async (args, cfg) => {
+      const tokens = args.tokens as string[] | undefined;
+      const includeNative = args.includeNative !== false;
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethGetPortfolio(cfg, args.address as string, tokens, includeNative),
+        );
+      }
+      return ok(
+        await opGetPortfolio(cfg, args.address as string, tokens, includeNative),
+      );
+    },
   });
 
   registerTool(server, config, {
@@ -577,7 +586,8 @@ export function registerChainTools(
       "Read ERC-20 allowance(owner, spender). Does not approve or broadcast. " +
       "Token may be a 0x address or an explicit catalog symbol. " +
       "USDL and LOAN are Liquid Loans symbols, not aliases of DAI or USD. " +
-      "For Piteas swaps the spender is the Piteas router.",
+      "For Piteas swaps the spender is the Piteas router. " +
+      "Optional chain=ethereum reads allowance on Ethereum mainnet (research-only, no signing). PulseChain symbol rules apply unless chain is ethereum.",
     category: "chain",
     inputSchema: {
       token: z
@@ -586,8 +596,19 @@ export function registerChainTools(
         .describe("Token address or explicit catalog symbol (USDL, LOAN, WPLS, …)"),
       owner: addressSchema.describe("Token holder"),
       spender: addressSchema.describe("Approved spender, such as a router"),
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethGetTokenAllowance(
+            cfg,
+            String(args.token),
+            String(args.owner),
+            String(args.spender),
+          ),
+        );
+      }
       const token = resolveTokenAddress(String(args.token));
       const data = await readErc20Allowance(
         cfg,
@@ -607,7 +628,8 @@ export function registerChainTools(
     description:
       "Research-only status for the official PulseChain OmniBridge (bridge.pulsechain.com). " +
       "Returns the Ethereum and PulseChain token and PLS mediator addresses, whether implementation() " +
-      "shows an upgradeable proxy, and the mediator on the other side. Does not relay, sign, or send " +
+      "shows an upgradeable proxy, the mediator on the other side, and curated bridged-versus-state-fork " +
+      "pairs (e* vs the same-address copy, including the pHEX exception). Does not relay, sign, or send " +
       "a bridge transaction. PulseChain mediators use the PulseChain RPC. Ethereum mediator live fields " +
       "need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
     category: "chain",
@@ -620,8 +642,9 @@ export function registerChainTools(
     description:
       "Research-only. Given a token address on Ethereum or PulseChain, resolve the OmniBridge counterpart. " +
       "Uses the PulseChain home mediator homeTokenAddress and foreignTokenAddress, and a curated map for " +
-      "eWETH, eDAI, eUSDC, eUSDT, eWBTC, and eHEX when the mediator does not answer. Returns both addresses " +
-      "and the label bridged via OmniBridge. Does not relay or sign. Works with PulseChain RPC alone.",
+      "eWETH, eDAI, eUSDC, eUSDT, eWBTC, and eHEX when the mediator does not answer. Returns both addresses, " +
+      "the label bridged via OmniBridge, and identity notes that separate the bridged token from the " +
+      "same-address state-fork copy (pHEX remains the preferred HEX). Does not relay or sign. Works with PulseChain RPC alone.",
     category: "chain",
     inputSchema: {
       address: addressSchema.describe(

@@ -31,7 +31,12 @@ import {
   USDT_FROM_ETH_ADDRESS,
 } from "../constants.js";
 import type { AppConfig } from "../types.js";
-import { ETHEREUM_USDC_ADDRESS } from "./researchChain.js";
+import {
+  ETHEREUM_EP_GUIDANCE,
+  ETHEREUM_USDC_ADDRESS,
+  SAME_ADDRESS_DISTINCTION,
+  ethereumPairByAddress,
+} from "./researchChain.js";
 import {
   chainIdForConfig,
   getPublicClient,
@@ -131,6 +136,37 @@ export const BRIDGED_TOKEN_CATALOG = [
 const HOME_TOKEN_MEDIATOR = OMNIBRIDGE_MEDIATORS[1].address;
 
 const BRIDGE_LABEL = "bridged via OmniBridge";
+
+/** Curated bridged vs state-fork notes. No RPC. */
+export function knownBridgePairs() {
+  return BRIDGED_TOKEN_CATALOG.map((row) => {
+    const pair = ethereumPairByAddress(row.ethereum);
+    const phex = isAddressEqual(row.ethereum, getAddress(HEX_ADDRESS));
+    return {
+      label: row.label,
+      bridgeLabel: BRIDGE_LABEL,
+      ethereum: {
+        chainId: 1 as const,
+        address: row.ethereum,
+        symbol: pair?.ethereumSymbol ?? null,
+      },
+      pulsechainStateFork: {
+        chainId: 369 as const,
+        address: row.ethereum,
+        label: pair?.stateForkLabel ?? "state-fork copy",
+        sameAddressAsEthereumOriginal: true as const,
+      },
+      pulsechainBridged: {
+        chainId: 369 as const,
+        address: row.pulsechain,
+        label: row.label,
+        sameAddressAsEthereumOriginal: false as const,
+      },
+      phexException: phex,
+      note: pair?.guidance ?? SAME_ADDRESS_DISTINCTION,
+    };
+  });
+}
 
 type MediatorSpec = (typeof OMNIBRIDGE_MEDIATORS)[number];
 
@@ -341,7 +377,70 @@ export async function omnibridgeInfo(config: AppConfig) {
         : "Mediator addresses are Ethereum mainnet (chain 1) and PulseChain mainnet (chain 369)."),
     serverChainId: chainIdForConfig(config),
     ethereumRpcConfigured: Boolean(config.ethereumConfigured),
+    identityRules: ETHEREUM_EP_GUIDANCE,
+    assetDistinction: SAME_ADDRESS_DISTINCTION,
+    knownPairs: knownBridgePairs(),
     mediators,
+  };
+}
+
+function bridgeIdentity(input: {
+  query: Address;
+  ethereum: Address | null;
+  pulsechain: Address | null;
+  found: boolean;
+  ambiguous: boolean;
+  bridgedLabel: string | null;
+}) {
+  const pair = input.ethereum ? ethereumPairByAddress(input.ethereum) : undefined;
+  const phex = Boolean(
+    input.ethereum && isAddressEqual(input.ethereum, getAddress(HEX_ADDRESS)),
+  );
+  const classification = !input.found
+    ? input.ambiguous
+      ? "ambiguous"
+      : "unknown"
+    : input.pulsechain && isAddressEqual(input.query, input.pulsechain)
+      ? "pulsechain_bridged"
+      : "ethereum_original_and_pulsechain_state_fork";
+  return {
+    classification,
+    bridgeLabel: input.found ? BRIDGE_LABEL : null,
+    ethereumOriginal: input.ethereum
+      ? {
+          chainId: 1 as const,
+          address: input.ethereum,
+          symbol: pair?.ethereumSymbol ?? null,
+        }
+      : null,
+    pulsechainStateFork: input.ethereum
+      ? {
+          chainId: 369 as const,
+          address: input.ethereum,
+          label: pair?.stateForkLabel ?? "state-fork copy",
+          sameAddressAsEthereumOriginal: true as const,
+          note: phex
+            ? "Same address as Ethereum HEX. On PulseChain this is pHEX, the preferred HEX (the state-fork exception)."
+            : "Same address as the Ethereum original. On PulseChain this is the state-fork copy, not the bridged token. p* is typically useless.",
+        }
+      : null,
+    pulsechainBridged: input.pulsechain
+      ? {
+          chainId: 369 as const,
+          address: input.pulsechain,
+          label: input.bridgedLabel ?? pair?.bridgedLabel ?? BRIDGE_LABEL,
+          sameAddressAsEthereumOriginal: false as const,
+          note: "PulseChain bridge contract. e* means bridged from Ethereum and is the legitimate bridged asset. It is not the state-fork copy.",
+        }
+      : null,
+    phexException: phex,
+    phexNote: phex
+      ? "pHEX is the preferred HEX on PulseChain. eHEX is the bridged token at the other address."
+      : "p* state-fork copies are typically useless. pHEX is the only preferred exception.",
+    epGuidance: ETHEREUM_EP_GUIDANCE,
+    assetDistinction: SAME_ADDRESS_DISTINCTION,
+    signing: false as const,
+    relay: false as const,
   };
 }
 
@@ -484,6 +583,14 @@ export async function bridgedTokenLookup(config: AppConfig, address: string) {
     onChainError: onChainError ?? null,
     note,
     phexException: phex,
+    identity: bridgeIdentity({
+      query,
+      ethereum,
+      pulsechain,
+      found: Boolean(ethereum && pulsechain && !ambiguous),
+      ambiguous,
+      bridgedLabel: matched?.label ?? null,
+    }),
     limits,
     ethereumRpc: config.ethereumConfigured
       ? {
