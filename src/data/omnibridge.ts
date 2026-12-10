@@ -138,6 +138,15 @@ const MEDIATOR_ABI = parseAbi([
   "function forwardingRule(address,address,address) view returns (int256)",
   "function requestGasLimit(bytes4) view returns (uint256)",
   "function requestGasLimit(bytes4,address) view returns (uint256)",
+  "function rewardAddressCount() view returns (uint256)",
+  "function rewardAddressList() view returns (address[])",
+  "function mediator() view returns (address)",
+  "function wplsContract() view returns (address)",
+  "function tokenImage() view returns (address)",
+  "function isAlreadyProcessed(uint256) view returns (bool)",
+  "function version() view returns (string)",
+  "function getTokenInterfacesVersion() view returns (uint64,uint64,uint64)",
+  "function mintingFinished() view returns (bool)",
 ]);
 
 /** Public execution selectors used by the gas-limit manager. Not a relay. */
@@ -343,6 +352,39 @@ export interface MediatorStatus {
   tokenFactory?: Address | null;
   /** owner() on the token factory. Null when that factory or the view is absent. */
   tokenFactoryOwner?: Address | null;
+  /**
+   * tokenImage() on the token factory. The deployment template, not a bridged e* token.
+   * Null when the factory or the view is absent.
+   */
+  tokenFactoryImage?: Address | null;
+  /**
+   * Public limit views for address(0). The 18-decimal default slots, not a token's limits.
+   * Null when every view is absent.
+   */
+  defaultLimits?: {
+    dailyLimit: string | null;
+    executionDailyLimit: string | null;
+    maxPerTx: string | null;
+    minPerTx: string | null;
+    executionMaxPerTx: string | null;
+    note: string;
+  } | null;
+  /**
+   * wplsContract() on a PLS mediator. Null when the view is absent, including token mediators.
+   * Not an e* token and not the state-fork copy.
+   */
+  wplsContract?: Address | null;
+  /**
+   * rewardAddressList() on the fee manager. Null when the fee manager is absent.
+   * rewardAddress() remains feeManagerReward and may be absent on its own.
+   */
+  feeManagerRewards?: {
+    count: string | null;
+    addresses: Address[];
+    truncated: boolean;
+    mediator: Address | null;
+    note: string;
+  } | null;
   bridgeInterfacesVersion?: string | null;
 }
 
@@ -594,6 +636,65 @@ async function readInterestState(
   };
 }
 
+const DEFAULT_LIMITS_NOTE =
+  "Public dailyLimit, executionDailyLimit, maxPerTx, minPerTx, and executionMaxPerTx for address(0). These are the 18-decimal default slots, not a token's limits, and not inflow or outflow.";
+
+const FEE_REWARDS_NOTE =
+  "Public rewardAddressCount, rewardAddressList, and mediator on the fee manager. rewardAddress() is a separate view and may be absent. This read does not distribute fees.";
+
+const REWARD_LIST_CAP = 32;
+
+async function readDefaultLimits(client: PublicClient, mediator: Address) {
+  const daily = await tryView<bigint>(client, mediator, "dailyLimit", [zeroAddress]);
+  const execution = await tryView<bigint>(client, mediator, "executionDailyLimit", [
+    zeroAddress,
+  ]);
+  const min = await tryView<bigint>(client, mediator, "minPerTx", [zeroAddress]);
+  const max = await tryView<bigint>(client, mediator, "maxPerTx", [zeroAddress]);
+  const executionMax = await tryView<bigint>(client, mediator, "executionMaxPerTx", [
+    zeroAddress,
+  ]);
+  if (
+    daily === undefined &&
+    execution === undefined &&
+    min === undefined &&
+    max === undefined &&
+    executionMax === undefined
+  ) {
+    return null;
+  }
+  return {
+    dailyLimit: daily?.toString() ?? null,
+    executionDailyLimit: execution?.toString() ?? null,
+    maxPerTx: max?.toString() ?? null,
+    minPerTx: min?.toString() ?? null,
+    executionMaxPerTx: executionMax?.toString() ?? null,
+    note: DEFAULT_LIMITS_NOTE,
+  };
+}
+
+async function readFeeManagerRewards(client: PublicClient, feeManager: Address) {
+  const count = await tryView<bigint>(client, feeManager, "rewardAddressCount");
+  const listed = await tryView<readonly Address[]>(client, feeManager, "rewardAddressList");
+  const mediator = nonZero(await tryView<Address>(client, feeManager, "mediator"));
+  const addresses: Address[] = [];
+  let truncated = false;
+  if (listed !== undefined) {
+    truncated = listed.length > REWARD_LIST_CAP;
+    for (const entry of listed.slice(0, REWARD_LIST_CAP)) {
+      const addr = nonZero(entry);
+      if (addr) addresses.push(addr);
+    }
+  }
+  return {
+    count: count?.toString() ?? null,
+    addresses,
+    truncated,
+    mediator,
+    note: FEE_REWARDS_NOTE,
+  };
+}
+
 async function resolveFeeManager(
   client: PublicClient,
   mediator: Address,
@@ -649,6 +750,11 @@ async function readMediator(
   const feeManagerReward = feeManager
     ? nonZero(await tryView<Address>(client, feeManager, "rewardAddress"))
     : undefined;
+  const feeManagerRewards = !live
+    ? undefined
+    : feeManager
+      ? await readFeeManagerRewards(client, feeManager)
+      : null;
   const feeManagerOwner = !live
     ? undefined
     : feeManager
@@ -671,6 +777,15 @@ async function readMediator(
     : tokenFactory
       ? nonZero(await tryView<Address>(client, tokenFactory, "owner"))
       : null;
+  const tokenFactoryImage = !live
+    ? undefined
+    : tokenFactory
+      ? nonZero(await tryView<Address>(client, tokenFactory, "tokenImage"))
+      : null;
+  const defaultLimits = live ? await readDefaultLimits(client, address) : undefined;
+  const wplsContract = live
+    ? nonZero(await tryView<Address>(client, address, "wplsContract"))
+    : undefined;
   const forwardingRulesManagerOwner = !live
     ? undefined
     : forwardingRulesManager
@@ -717,6 +832,7 @@ async function readMediator(
     feeManager,
     feeManagerMode,
     feeManagerReward,
+    feeManagerRewards,
     feeManagerOwner,
     gasLimitManager,
     gasLimitManagerState,
@@ -724,6 +840,9 @@ async function readMediator(
     forwardingRulesManagerOwner,
     tokenFactory,
     tokenFactoryOwner,
+    tokenFactoryImage,
+    defaultLimits,
+    wplsContract,
     bridgeInterfacesVersion: live ? formatBridgeVersion(interfaces) : undefined,
   };
 }
@@ -885,6 +1004,11 @@ export interface BridgeMessageStatus {
   messageFixed: boolean | null;
   /** transactionHash(bytes32) on the AMB. Null when the word is zero or the view is absent. */
   transactionHash: Hex | null;
+  /**
+   * isAlreadyProcessed(numMessagesSigned). Null when the count or the view is absent.
+   * Not signature bytes.
+   */
+  alreadyProcessed: boolean | null;
   /** Public requiredSignatures() on the AMB. Not signature bytes. */
   requiredSignatures: string | null;
   /** signaturesCollected >= requiredSignatures. Null when either view is missing. */
@@ -944,6 +1068,11 @@ async function readMessageStatus(
   const signed = await tryView<bigint>(client, bridge, "numMessagesSigned", [
     messageId,
   ]);
+  const alreadyProcessed =
+    signed === undefined
+      ? null
+      : ((await tryView<boolean>(client, bridge, "isAlreadyProcessed", [signed])) ??
+        null);
   const executed = await tryView<boolean>(client, bridge, "messageCallStatus", [
     messageId,
   ]);
@@ -994,6 +1123,7 @@ async function readMessageStatus(
     messagesSigned: messagesSigned ?? null,
     messageFixed: messageFixed ?? null,
     transactionHash,
+    alreadyProcessed,
     requiredSignatures: required?.toString() ?? null,
     messagesMeetThreshold: meetsCount(signed, required),
     affirmationsMeetThreshold: meetsCount(numAffirmationsSigned, required),
@@ -1237,6 +1367,7 @@ function unavailableMessage(
     messagesSigned: null,
     messageFixed: null,
     transactionHash: null,
+    alreadyProcessed: null,
     requiredSignatures: null,
     messagesMeetThreshold: null,
     affirmationsMeetThreshold: null,
@@ -1867,6 +1998,10 @@ export async function bridgedTokenLookup(
     pulsechain && !ambiguous && !onChainError
       ? await readBridgedLockedBalance(client, pulsechain)
       : null;
+  const bridgedContract =
+    pulsechain && !ambiguous && !onChainError
+      ? await readBridgedTokenContract(client, pulsechain)
+      : null;
   const forkLockedBalance =
     ethereum && !ambiguous && !onChainError
       ? await readForkLockedBalance(client, ethereum)
@@ -1964,6 +2099,7 @@ export async function bridgedTokenLookup(
     bridgedSupply,
     pulseMediatorBalance,
     bridgedLockedBalance,
+    bridgedContract,
     forkLockedBalance,
     mappingProbe: {
       homeTokenAddress: home,
@@ -2003,6 +2139,33 @@ async function readForkLockedBalance(client: PublicClient, token: Address) {
     token,
     balance: balance?.toString() ?? null,
     note: "ERC-20 balanceOf the PulseChain home mediator on the same-address state-fork token. This is not the bridged e* token, not totalSupply, not mediatorBalance, and not inflow or outflow. pHEX remains the preferred HEX exception.",
+  };
+}
+
+const BRIDGED_CONTRACT_NOTE =
+  "Public views on the bridged token. bridgeContract does not replace the resolved address and is not the state-fork copy. pHEX remains the preferred HEX exception. This is not a relay.";
+
+async function readBridgedTokenContract(client: PublicClient, token: Address) {
+  const bridge = nonZero(await tryView<Address>(client, token, "bridgeContract"));
+  const version = await tryView<string>(client, token, "version");
+  const interfaces = await tryView<readonly [bigint, bigint, bigint]>(
+    client,
+    token,
+    "getTokenInterfacesVersion",
+  );
+  const minting = await tryView<boolean>(client, token, "mintingFinished");
+  const versionText =
+    typeof version === "string" && version.trim() !== "" ? version : null;
+  return {
+    token,
+    bridgeContract: bridge,
+    agreesWithHomeMediator: bridge
+      ? isAddressEqual(bridge, HOME_TOKEN_MEDIATOR)
+      : null,
+    version: versionText,
+    interfacesVersion: formatBridgeVersion(interfaces),
+    mintingFinished: minting ?? null,
+    note: BRIDGED_CONTRACT_NOTE,
   };
 }
 

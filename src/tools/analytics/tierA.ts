@@ -85,7 +85,8 @@ export function registerTierATools(
       `${explorerUiHost(config.explorerApi)} (v1+v2); ` +
       "fail-soft with source labels. Not a price oracle. " +
       "Optional chain=ethereum uses the Ethereum explorer and adds a supply-share sample for the holders it returns (research-only, no signing). " +
-      "A missing supply leaves those shares null. Omit chain and the PulseChain payload is unchanged.",
+      "That path also adds holder name, contract, and verification flags, plus transfers_count, when the explorer reports them. " +
+      "A missing supply leaves those shares null. A missing label or counter stays null. Omit chain and the PulseChain payload is unchanged.",
     category: "analytics",
     inputSchema: {
       contractAddress: addressSchema.describe("Token contract address"),
@@ -104,6 +105,8 @@ export function registerTierATools(
       if (parseResearchChain(args.chain) === "ethereum") {
         const result = await getTokenOverviewSoft(cfg, contractAddress, {
           holderLimit,
+          holderLabels: true,
+          includeCounters: true,
           ...ethereumExplorerRead(cfg),
         });
         if (!result.ok) {

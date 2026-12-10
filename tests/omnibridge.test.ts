@@ -12,6 +12,7 @@ import {
   FORK_DAI_ADDRESS,
   FORK_WETH_ADDRESS,
   HEX_ADDRESS,
+  WPLS_ADDRESS,
 } from "../src/constants.js";
 import { bridgeMessageOutcome, decodeAmbMessage } from "../src/data/ambMessage.js";
 import {
@@ -64,6 +65,15 @@ const VIEW_ABI = parseAbi([
   "function gasLimitManager() view returns (address)",
   "function forwardingRulesManager() view returns (address)",
   "function tokenFactory() view returns (address)",
+  "function rewardAddressCount() view returns (uint256)",
+  "function rewardAddressList() view returns (address[])",
+  "function mediator() view returns (address)",
+  "function wplsContract() view returns (address)",
+  "function tokenImage() view returns (address)",
+  "function isAlreadyProcessed(uint256) view returns (bool)",
+  "function version() view returns (string)",
+  "function getTokenInterfacesVersion() view returns (uint64,uint64,uint64)",
+  "function mintingFinished() view returns (bool)",
 ]);
 
 function selector(functionName: string, args: readonly unknown[] = []): string {
@@ -151,9 +161,23 @@ const SEL = {
   forwardingRules: selector("forwardingRulesManager"),
   tokenFactory: selector("tokenFactory"),
   reentrant: selector("allowReentrantRequests"),
+  rewardCount: selector("rewardAddressCount"),
+  rewardList: selector("rewardAddressList"),
+  feeMediator: selector("mediator"),
+  wpls: selector("wplsContract"),
+  tokenImage: selector("tokenImage"),
+  alreadyProcessed: selector("isAlreadyProcessed", [0n]),
+  tokenVersion: selector("version"),
+  tokenInterfaces: selector("getTokenInterfacesVersion"),
+  mintingFinished: selector("mintingFinished"),
 } as const;
 
 const FEE_MANAGER = "0x5555555555555555555555555555555555555555";
+const TOKEN_FACTORY = "0x8888888888888888888888888888888888888888";
+const TOKEN_IMAGE = "0x9999999999999999999999999999999999999999";
+const REWARD_LIST = Array.from({ length: 33 }, (_, i) =>
+  getAddress(`0x${(i + 1).toString(16).padStart(40, "0")}`),
+);
 const ETH_MEDIATOR_BRIDGED = "0x3333333333333333333333333333333333333333";
 const GAS_LIMIT_MANAGER = "0x6666666666666666666666666666666666666666";
 const FORWARDING_RULES_MANAGER = "0x7777777777777777777777777777777777777777";
@@ -176,6 +200,16 @@ type MockOpts = {
   decodedMessage?: boolean;
   /** Omit calculateFee so calculatedFee stays null. */
   omitCalculateFee?: boolean;
+  /** rewardAddressList on the fee manager. */
+  rewards?: boolean;
+  /** wplsContract on PLS mediators only. */
+  wpls?: boolean;
+  /** Non-zero token factory and tokenImage. */
+  factoryImage?: boolean;
+  /** isAlreadyProcessed result. Absent means the view reverts. */
+  alreadyProcessed?: "yes" | "no";
+  /** Bridged-token version, interfaces, minting, and bridgeContract. */
+  bridgedMeta?: boolean;
 };
 
 const STORED_MESSAGE =
@@ -228,7 +262,16 @@ function callResult(to: string, data: string, opts: MockOpts): string {
   if (sel === SEL.implementation) return word(IMPL);
   if (sel === SEL.owner) return word(OWNER);
   if (sel === SEL.other) return word(otherSide(to));
-  if (sel === SEL.bridge) return word(BRIDGE);
+  if (sel === SEL.bridge) {
+    if (
+      opts.bridgedMeta &&
+      (to.toLowerCase() === BRIDGED_WETH_ADDRESS.toLowerCase() ||
+        to.toLowerCase() === EHEX_ADDRESS.toLowerCase())
+    ) {
+      return word(OMNIBRIDGE_MEDIATORS[1].address);
+    }
+    return word(BRIDGE);
+  }
   if (sel === SEL.initialized) return word("1");
   if (sel === SEL.mode) return bytes4("0xb1516c26");
   if (sel === SEL.daily) return word("3e8");
@@ -337,8 +380,62 @@ function callResult(to: string, data: string, opts: MockOpts): string {
     return word(FORWARDING_RULES_MANAGER);
   }
   if (sel === SEL.tokenFactory) {
-    if (!opts.managers) throw new Error(`unexpected selector ${sel}`);
+    if (!opts.managers && !opts.factoryImage) throw new Error(`unexpected selector ${sel}`);
+    if (opts.factoryImage) return word(TOKEN_FACTORY);
     return word(ZERO);
+  }
+  if (sel === SEL.tokenImage) {
+    if (!opts.factoryImage) throw new Error(`unexpected selector ${sel}`);
+    return word(TOKEN_IMAGE);
+  }
+  if (sel === SEL.rewardCount) {
+    if (!opts.rewards) throw new Error(`unexpected selector ${sel}`);
+    return word("21");
+  }
+  if (sel === SEL.rewardList) {
+    if (!opts.rewards) throw new Error(`unexpected selector ${sel}`);
+    return encodeFunctionResult({
+      abi: VIEW_ABI,
+      functionName: "rewardAddressList",
+      result: REWARD_LIST,
+    });
+  }
+  if (sel === SEL.feeMediator) {
+    if (!opts.rewards) throw new Error(`unexpected selector ${sel}`);
+    return word(OMNIBRIDGE_MEDIATORS[1].address);
+  }
+  if (sel === SEL.wpls) {
+    if (!opts.wpls) throw new Error(`unexpected selector ${sel}`);
+    const pls = OMNIBRIDGE_MEDIATORS.some(
+      (row) =>
+        row.address.toLowerCase() === to.toLowerCase() && row.role.endsWith("_pls"),
+    );
+    if (!pls) throw new Error(`unexpected selector ${sel}`);
+    return word(WPLS_ADDRESS);
+  }
+  if (sel === SEL.alreadyProcessed) {
+    if (!opts.alreadyProcessed) throw new Error(`unexpected selector ${sel}`);
+    return word(opts.alreadyProcessed === "yes" ? "1" : "0");
+  }
+  if (sel === SEL.tokenVersion) {
+    if (!opts.bridgedMeta) throw new Error(`unexpected selector ${sel}`);
+    return encodeFunctionResult({
+      abi: VIEW_ABI,
+      functionName: "version",
+      result: "1",
+    });
+  }
+  if (sel === SEL.tokenInterfaces) {
+    if (!opts.bridgedMeta) throw new Error(`unexpected selector ${sel}`);
+    return encodeFunctionResult({
+      abi: VIEW_ABI,
+      functionName: "getTokenInterfacesVersion",
+      result: [2n, 5n, 0n],
+    });
+  }
+  if (sel === SEL.mintingFinished) {
+    if (!opts.bridgedMeta) throw new Error(`unexpected selector ${sel}`);
+    return word("0");
   }
   if (sel === SEL.reentrant) {
     if (!opts.reentrant) throw new Error(`unexpected selector ${sel}`);
@@ -436,6 +533,11 @@ function installFetch(opts: {
   executionContext?: boolean;
   decodedMessage?: boolean;
   omitCalculateFee?: boolean;
+  rewards?: boolean;
+  wpls?: boolean;
+  factoryImage?: boolean;
+  alreadyProcessed?: "yes" | "no";
+  bridgedMeta?: boolean;
 }) {
   const seen: string[] = [];
   const handler =
@@ -474,6 +576,11 @@ function installFetch(opts: {
                 executionContext: opts.executionContext,
                 decodedMessage: opts.decodedMessage,
                 omitCalculateFee: opts.omitCalculateFee,
+                rewards: opts.rewards,
+                wpls: opts.wpls,
+                factoryImage: opts.factoryImage,
+                alreadyProcessed: opts.alreadyProcessed,
+                bridgedMeta: opts.bridgedMeta,
               }),
             );
           } catch (err) {
@@ -614,6 +721,24 @@ describe("omnibridge research tools", () => {
     expect(token?.forwardingRulesManagerOwner).toBeNull();
     expect(token?.tokenFactory).toBeNull();
     expect(token?.tokenFactoryOwner).toBeNull();
+    expect(token?.tokenFactoryImage).toBeNull();
+    expect(token?.wplsContract).toBeNull();
+    expect(token?.defaultLimits).toEqual({
+      dailyLimit: "1000",
+      executionDailyLimit: "2000",
+      minPerTx: "1",
+      maxPerTx: "500",
+      executionMaxPerTx: "2",
+      note: expect.stringMatching(/address\(0\)/),
+    });
+    expect(token?.defaultLimits?.note).toMatch(/not a token/);
+    expect(token?.feeManagerRewards).toEqual({
+      count: null,
+      addresses: [],
+      truncated: false,
+      mediator: null,
+      note: expect.stringMatching(/rewardAddressList/),
+    });
     expect(token?.amb?.allowReentrantRequests).toBeNull();
     expect(token?.amb?.bridgeMode).toBe("0xb1516c26");
     expect(token?.amb?.bridgeInterfacesVersion).toBe("3.3.0");
@@ -1052,6 +1177,7 @@ describe("omnibridge research tools", () => {
     expect(pulseMissing.every((row) => row.requiredSignatures === "1")).toBe(true);
     expect(pulseMissing.every((row) => row.messagesMeetThreshold === true)).toBe(true);
     expect(pulseMissing.every((row) => row.affirmationsMeetThreshold === null)).toBe(true);
+    expect(pulseMissing.every((row) => row.alreadyProcessed === null)).toBe(true);
     expect(ethMissing.every((row) => row.requiredSignatures === null)).toBe(true);
     expect(ethMissing.every((row) => row.messagesMeetThreshold === null)).toBe(true);
     expect(JSON.stringify(pulseMissing)).not.toMatch(/0x[a-fA-F0-9]{130}/);
@@ -1176,6 +1302,58 @@ describe("omnibridge research tools", () => {
     expect(JSON.stringify(looked)).not.toMatch(/invest\(|withdraw\(/);
   });
 
+  it("reads public fee rewards, default limits, wrapped PLS, and bridged-token metadata", async () => {
+    const messageId = `0x${"cd".repeat(32)}`;
+    installFetch({
+      ethereum: "forbidden",
+      rewards: true,
+      wpls: true,
+      factoryImage: true,
+      alreadyProcessed: "yes",
+      bridgedMeta: true,
+      messageViews: true,
+    });
+    const info = await omnibridgeInfo(loadConfig({}), messageId);
+    const token = info.mediators.find((row) => row.role === "pulsechain_token");
+    const pls = info.mediators.find((row) => row.role === "pulsechain_pls");
+    expect(token?.wplsContract).toBeNull();
+    expect(pls?.wplsContract).toBe(getAddress(WPLS_ADDRESS));
+    expect(pls?.kindNote).toMatch(/not an e\*/i);
+    expect(token?.feeManagerRewards?.count).toBe("33");
+    expect(token?.feeManagerRewards?.truncated).toBe(true);
+    expect(token?.feeManagerRewards?.addresses).toHaveLength(32);
+    expect(token?.feeManagerRewards?.addresses[0]).toBe(REWARD_LIST[0]);
+    expect(token?.feeManagerRewards?.mediator).toBe(OMNIBRIDGE_MEDIATORS[1].address);
+    expect(token?.feeManagerRewards?.note).toMatch(/does not distribute/i);
+    expect(token?.tokenFactory).toBe(getAddress(TOKEN_FACTORY));
+    expect(token?.tokenFactoryImage).toBe(getAddress(TOKEN_IMAGE));
+    expect(token?.defaultLimits?.dailyLimit).toBe("1000");
+    expect(token?.defaultLimits?.note).toMatch(/not inflow/);
+    const pulse = info.messages?.filter((row) => row.chain === "pulsechain") ?? [];
+    expect(pulse[0]?.alreadyProcessed).toBe(true);
+    expect(JSON.stringify(pulse[0])).not.toMatch(/0x[a-fA-F0-9]{130}(?![a-fA-F0-9])/);
+
+    const weth = await bridgedTokenLookup(loadConfig({}), BRIDGED_WETH_ADDRESS);
+    expect(weth.pulsechain?.address).toBe(getAddress(BRIDGED_WETH_ADDRESS));
+    expect(weth.phexException).toBe(false);
+    expect(weth.bridgedContract?.token).toBe(getAddress(BRIDGED_WETH_ADDRESS));
+    expect(weth.bridgedContract?.bridgeContract).toBe(OMNIBRIDGE_MEDIATORS[1].address);
+    expect(weth.bridgedContract?.agreesWithHomeMediator).toBe(true);
+    expect(weth.bridgedContract?.version).toBe("1");
+    expect(weth.bridgedContract?.interfacesVersion).toBe("2.5.0");
+    expect(weth.bridgedContract?.mintingFinished).toBe(false);
+    expect(weth.bridgedContract?.note).toMatch(/does not replace/);
+    expect(weth.identity.pulsechainStateFork?.address).not.toBe(weth.bridgedContract?.token);
+
+    const hex = await bridgedTokenLookup(loadConfig({}), EHEX_ADDRESS);
+    expect(hex.phexException).toBe(true);
+    expect(hex.ethereum?.address).toBe(getAddress(HEX_ADDRESS));
+    expect(hex.pulsechain?.address).toBe(getAddress(EHEX_ADDRESS));
+    expect(hex.bridgedContract?.token).toBe(getAddress(EHEX_ADDRESS));
+    expect(hex.bridgedContract?.token).not.toBe(hex.ethereum?.address);
+    expect(hex.identity.pulsechainStateFork?.address).toBe(getAddress(HEX_ADDRESS));
+  });
+
   it("registers both tools as research reads and leaves wallet tools unsigned", () => {
     const schemas = new Map<string, z.ZodObject<z.ZodRawShape>>();
     const server = {
@@ -1211,6 +1389,9 @@ describe("omnibridge research tools", () => {
     expect(infoTool?.description).toMatch(/transactionHash/);
     expect(infoTool?.description).toMatch(/messageSender/);
     expect(infoTool?.description).toMatch(/outcome/);
+    expect(infoTool?.description).toMatch(/alreadyProcessed/);
+    expect(infoTool?.description).toMatch(/defaultLimits/);
+    expect(infoTool?.description).toMatch(/wplsContract/);
     const lookupTool = meta.find((row) => row.name === "bridged_token_lookup");
     expect(lookupTool?.description).toMatch(/forwarding/);
     expect(lookupTool?.description).toMatch(/interest/);
@@ -1220,6 +1401,7 @@ describe("omnibridge research tools", () => {
     expect(lookupTool?.description).toMatch(/nativeTokenAddress/);
     expect(lookupTool?.description).toMatch(/tokenRequestGasLimit/);
     expect(lookupTool?.description).toMatch(/not the PulseChain e\*/);
+    expect(lookupTool?.description).toMatch(/bridgedContract/);
     expect(Object.keys(schemas.get("omnibridge_info")?.shape ?? {})).toEqual([
       "messageId",
     ]);

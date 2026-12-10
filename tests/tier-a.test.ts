@@ -341,6 +341,7 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.defillama_fees?.protocols).toEqual([]);
     expect(overview.defillama_fees?.note).toMatch(/not a gas quote/i);
     expect(overview.defillama_fees?.note).toMatch(/not a transaction/i);
+    expect(overview.defillama_fees).not.toHaveProperty("revenue_24h");
     expect(JSON.stringify(overview.defillama_fees)).not.toMatch(/Aave|breakdown/);
     expect(overview.defillama_options).toEqual({
       notional_24h: 11,
@@ -563,6 +564,71 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.defillama_yields).toBeNull();
     expect(overview.stablecoins).toBeNull();
     expect(overview.error).toBeNull();
+  });
+
+  it("adds fee revenue only when DefiLlama publishes a finite figure", async () => {
+    const fetchImpl = marketFetch((url) => {
+      if (url.includes("/overview/fees/")) {
+        return new Response(
+          JSON.stringify({
+            total24h: 3,
+            totalRevenue24h: 1.5,
+            protocols: [
+              { name: "HasRevenue", total24h: 8, revenue24h: 2, change_1d: 0 },
+              { name: "FeesOnly", total24h: 9, revenue24h: "nope" },
+              { name: "MissingFee" },
+            ],
+            dailyRevenue: [[1, 2]],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/overview/dexs/")) {
+        return new Response(
+          JSON.stringify({
+            total24h: 4,
+            totalRevenue24h: 99,
+            protocols: [{ name: "Uni", total24h: 4, revenue24h: 50 }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/v2/chains")) {
+        return new Response(JSON.stringify([{ name: "Ethereum", tvl: 1 }]), { status: 200 });
+      }
+      if (url.includes("/v2/historicalChainTvl/")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const overview = await getEthereumMarketOverview(
+      { httpTimeoutMs: 1000 },
+      { fetchImpl },
+    );
+    expect(overview.defillama_fees?.revenue_24h).toBe(1.5);
+    expect(overview.defillama_fees?.fees_24h).toBe(3);
+    expect(overview.defillama_fees?.protocols).toEqual([
+      {
+        name: "FeesOnly",
+        slug: null,
+        category: null,
+        total_24h: 9,
+        change_1d: null,
+      },
+      {
+        name: "HasRevenue",
+        slug: null,
+        category: null,
+        total_24h: 8,
+        change_1d: 0,
+        revenue_24h: 2,
+      },
+    ]);
+    expect(overview.defillama_fees?.note).toMatch(/not summed/);
+    expect(JSON.stringify(overview.defillama_fees)).not.toMatch(/dailyRevenue/);
+    expect(overview.defillama_dex?.protocols[0]).not.toHaveProperty("revenue_24h");
+    expect(overview.defillama_dex).not.toHaveProperty("revenue_24h");
+    expect(overview.volume_24h).toBeNull();
   });
 
   it("drops only the DefiLlama section whose request failed", async () => {
@@ -1645,6 +1711,69 @@ describe("BlockScout soft-fail helpers (shipped)", () => {
       expect(result.data.symbol).toBe("HEX");
       expect(result.data.sourcesUsed).toContain("explorer_getToken");
       expect(result.data.note).toMatch(/BlockScout|scan\.pulsechain/i);
+      expect(result.data).not.toHaveProperty("transfers_count");
+    }
+  });
+
+  it("adds Ethereum holder labels and transfer count without changing the PulseChain holder shape", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/counters")) {
+          return {
+            ok: true,
+            json: async () => ({ transfers_count: "42" }),
+          };
+        }
+        if (url.includes("/holders")) {
+          return {
+            ok: true,
+            json: async () => ({
+              items: [
+                {
+                  address: {
+                    hash: HEX_ADDRESS,
+                    is_contract: true,
+                    name: "HEX",
+                    is_verified: true,
+                  },
+                  value: "7",
+                },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: false,
+          status: 500,
+          json: async () => ({ message: "err" }),
+          text: async () => "err",
+        };
+      }),
+    );
+    const labeled = await getTokenOverviewSoft(baseConfig, HEX_ADDRESS, {
+      holderLimit: 5,
+      holderLabels: true,
+      includeCounters: true,
+    });
+    expect(labeled.ok).toBe(true);
+    if (labeled.ok) {
+      expect(labeled.data.transfers_count).toBe("42");
+      expect(labeled.data.topHolders[0]).toEqual({
+        address: HEX_ADDRESS,
+        value: "7",
+        is_contract: true,
+        name: "HEX",
+        is_verified: true,
+      });
+      expect(labeled.data.sourcesUsed).toContain("explorer_v2_counters");
+    }
+    const plain = await getTokenOverviewSoft(baseConfig, HEX_ADDRESS, { holderLimit: 5 });
+    expect(plain.ok).toBe(true);
+    if (plain.ok) {
+      expect(plain.data).not.toHaveProperty("transfers_count");
+      expect(plain.data.topHolders[0]).toEqual({ address: HEX_ADDRESS, value: "7" });
     }
   });
 
