@@ -1,3 +1,16 @@
+# Release notes — pulsechain-mcp 1.2.11
+
+## What shipped (1.2.11)
+
+- `quotes=extended` on `get_top_tokens`, `get_top_pairs`, `get_honeypots`, `get_scam_alerts`, `get_smart_money_feed`, and `get_recent_swaps` when `chain=ethereum`. The set is the 1.2.10 major quotes (WETH, USDC, USDT, DAI) plus Ethereum WBTC. Pair addresses are deduped. Omit `quotes` and the WETH-only read is unchanged. `quotes=major` stays the previous set. `quotes` is rejected on PulseChain. It is not a swap quote. On PulseChain those addresses are state-fork copies, not bridged e* tokens. WBTC here is not eWBTC.
+- `get_token_price` with `chain=ethereum` adds `price_change_h1` and `price_change_h6` when the public pair publishes a finite change. A missing window stays null.
+- `get_token_safety` with `chain=ethereum` uses public DexScreener USD liquidity and the oldest pair creation time when they are published. A missing figure is omitted rather than scored as zero. PulseX reserves are not read. Omit `chain` and the PulseChain score is unchanged.
+- `get_market_overview` with `chain=ethereum` adds `defillama_yields`. The list is at most eight Ethereum pools with a finite TVL and APY. A missing figure is omitted. The full yields list is not copied. A failed read stays null and does not clear TVL. PulseX volume, pair counts, PLS price, and gainers stay empty.
+- `defillama_pulsechain_tvl` with `chain=ethereum` adds `daily`, at most the last eight historical points. A failed history read leaves `daily` empty and keeps the snapshot. Omit `chain` and the PulseChain snapshot is unchanged.
+- `omnibridge_info` adds `requiredSignatures` and whether the collected message count or affirmation count meets it. A missing count stays null and is not treated as zero. Signature bytes are not returned.
+- `bridged_token_lookup` adds `bridgedLockedBalance` (ERC-20 `balanceOf` the home mediator on the bridged token) and, when Ethereum RPC is configured, `ethereumMediatorAccounted` (`mediatorBalance` on the Ethereum mediator). `ethereumMediatorLimits` also reports decimal shift, registration flags, and day totals, using the 2-arg day view when the 1-arg view is absent. These reads do not invest, withdraw, relay, or sign. pHEX remains the preferred HEX exception. The same-address state-fork copy stays distinct from the bridged e* token.
+- No new tool names. No signing, relay, or transaction construction. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.10
 
 ## What shipped (1.2.10)

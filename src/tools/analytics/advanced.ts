@@ -346,7 +346,7 @@ export function registerAdvancedAnalyticsTools(
       "Each alert includes confidence + method. Heuristic/directional only — not a definitive scam oracle or settlement-grade feed. " +
       "Optional chain=ethereum screens DexScreener pools that include Ethereum WETH. " +
       "That path is not an ABI scan, not PulseX, and not a confirmed scam, and it omits LP-burn alerts without treating the omission as clean. " +
-      'quotes=major also screens USDC, USDT, and DAI pools. Omit quotes for WETH only. ' +
+      'quotes=major also screens USDC, USDT, and DAI pools. quotes=extended adds WBTC. Omit quotes for WETH only. ' +
       "Omit chain for the PulseX subgraph.",
     category: "analytics",
     inputSchema: {
@@ -417,7 +417,7 @@ export function registerAdvancedAnalyticsTools(
       "'Smart money' here means large USD-notional flow only — not labeled whale DB. " +
       "Optional chain=ethereum lists public DexScreener Ethereum WETH pools whose 24h volume is above minUsd. " +
       "That path does not list individual swaps, it is not a whale database, and it is not PulseX. " +
-      'quotes=major also includes USDC, USDT, and DAI pools. Omit quotes for WETH only. ' +
+      'quotes=major also includes USDC, USDT, and DAI pools. quotes=extended adds WBTC. Omit quotes for WETH only. ' +
       "A missing volume is skipped. Omit chain for the PulseX subgraph.",
     category: "analytics",
     inputSchema: {
@@ -491,7 +491,7 @@ export function registerAdvancedAnalyticsTools(
       "Filter by token **address** for identity-sensitive work. " +
       "Optional chain=ethereum returns pair-level DexScreener volume and transaction counts. " +
       "swaps stays empty on that path because the source does not publish individual swaps. " +
-      'quotes=major also includes USDC, USDT, and DAI pools, and cannot be combined with pair or token. ' +
+      'quotes=major also includes USDC, USDT, and DAI pools. quotes=extended adds WBTC. Neither can be combined with pair or token. ' +
       "A missing figure stays null. Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {

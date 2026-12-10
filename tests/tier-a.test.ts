@@ -195,6 +195,7 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.defillama_fees).toBeNull();
     expect(overview.defillama_options).toBeNull();
     expect(overview.defillama_aggregators).toBeNull();
+    expect(overview.defillama_yields).toBeNull();
     expect(overview.stablecoins).toBeNull();
     const history = await getEthereumTokenHistory(
       { httpTimeoutMs: 1000 },
@@ -373,6 +374,102 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.note).toMatch(/PLS price/);
     expect(overview.note).toMatch(/gainers are not filled/);
     expect(overview.error).toBeNull();
+    expect(overview.defillama_yields).toBeNull();
+  });
+
+  it("keeps at most eight Ethereum yield pools and drops rows without a figure", async () => {
+    const fetchImpl = marketFetch((url) => {
+      if (url.includes("/v2/chains")) {
+        return new Response(
+          JSON.stringify([{ name: "Ethereum", tvl: 50, tokenSymbol: "ETH" }]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/v2/historicalChainTvl/")) {
+        return new Response(JSON.stringify([{ date: 1_700_000_000, tvl: 40 }]), {
+          status: 200,
+        });
+      }
+      if (url.includes("yields.llama.fi/pools")) {
+        const rows: Array<Record<string, unknown>> = [
+          {
+            chain: "Ethereum",
+            project: "Missing",
+            symbol: "NOAPY",
+            tvlUsd: 9,
+            apy: "nope",
+            predictions: { predictedClass: "stable" },
+          },
+          {
+            chain: "Pulse",
+            project: "PulseOnly",
+            symbol: "PLS",
+            tvlUsd: 100,
+            apy: 20,
+          },
+          {
+            chain: "Ethereum",
+            project: "Big",
+            symbol: "ETH",
+            pool: "pool-big",
+            tvlUsd: 80,
+            apy: 4,
+            apyBase: 3,
+            apyReward: 1,
+            mu: 1,
+            sigma: 2,
+          },
+          {
+            chain: "Ethereum",
+            project: "Small",
+            symbol: "USDC",
+            pool: "pool-small",
+            tvlUsd: 10,
+            apy: 1,
+          },
+        ];
+        for (let i = 0; i < 10; i += 1) {
+          rows.push({
+            chain: "Ethereum",
+            project: `Mid${i}`,
+            symbol: "DAI",
+            pool: `pool-${i}`,
+            tvlUsd: 20 + i,
+            apy: 2,
+          });
+        }
+        return new Response(JSON.stringify({ status: "success", data: rows }), {
+          status: 200,
+        });
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const overview = await getEthereumMarketOverview(
+      { httpTimeoutMs: 1000 },
+      { fetchImpl },
+    );
+    expect(overview.tvl_usd).toBe(50);
+    expect(overview.defillama_dex).toBeNull();
+    expect(overview.defillama_yields?.pools).toHaveLength(8);
+    expect(overview.defillama_yields?.pools[0]).toEqual({
+      project: "Big",
+      symbol: "ETH",
+      pool: "pool-big",
+      tvl_usd: 80,
+      apy: 4,
+      apy_base: 3,
+      apy_reward: 1,
+    });
+    const projects = overview.defillama_yields?.pools.map((row) => row.project) ?? [];
+    expect(projects).not.toContain("Missing");
+    expect(projects).not.toContain("PulseOnly");
+    expect(projects).not.toContain("Small");
+    expect(projects).toContain("Mid9");
+    expect(JSON.stringify(overview.defillama_yields)).not.toMatch(
+      /predictions|sigma|PulseOnly/,
+    );
+    expect(overview.defillama_yields?.note).toMatch(/not a deposit/);
+    expect(overview.signing).toBe(false);
   });
 
   it("keeps TVL when the DEX, fees, and stablecoin reads fail", async () => {
@@ -408,6 +505,7 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.defillama_fees).toBeNull();
     expect(overview.defillama_options).toBeNull();
     expect(overview.defillama_aggregators).toBeNull();
+    expect(overview.defillama_yields).toBeNull();
     expect(overview.stablecoins).toBeNull();
     expect(overview.error).toBeNull();
   });
@@ -449,6 +547,7 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.defillama_fees).toBeNull();
     expect(overview.defillama_options).toBeNull();
     expect(overview.defillama_aggregators).toBeNull();
+    expect(overview.defillama_yields).toBeNull();
     expect(overview.stablecoins?.circulating_usd).toBe(9);
     expect(overview.stablecoins?.leaders).toBeNull();
   });
@@ -775,6 +874,52 @@ describe("DefiLlama Ethereum chain reads", () => {
     if (!missing.ok) {
       expect(missing.reason).toMatch(/Ethereum/);
       expect(JSON.stringify(missing)).not.toMatch(/"tvl"/);
+    }
+  });
+
+  it("keeps the Ethereum TVL snapshot when history fails and caps the tail", async () => {
+    const kept = await getEthereumChainTvl(baseConfig, {
+      fetchImpl: async (url) => {
+        const text = String(url);
+        if (text.includes("/v2/historicalChainTvl/")) {
+          return { ok: false, status: 503, json: async () => ({}) } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ name: "Ethereum", tvl: 42, tokenSymbol: "ETH" }],
+        } as Response;
+      },
+    });
+    expect(kept.ok).toBe(true);
+    if (kept.ok) {
+      expect(kept.data.tvl).toBe(42);
+      expect(kept.data.daily).toEqual([]);
+      expect(kept.data.note).toMatch(/snapshot was kept/);
+    }
+    const dated = Array.from({ length: 10 }, (_, index) => ({
+      date: 1_700_000_000 + index * 86_400,
+      tvl: index,
+    }));
+    const tailed = await getEthereumChainTvl(baseConfig, {
+      fetchImpl: async (url) => {
+        const text = String(url);
+        if (text.includes("/v2/historicalChainTvl/")) {
+          return { ok: true, status: 200, json: async () => dated } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ name: "Ethereum", tvl: 42, tokenSymbol: "ETH" }],
+        } as Response;
+      },
+    });
+    expect(tailed.ok).toBe(true);
+    if (tailed.ok) {
+      expect(tailed.data.daily).toHaveLength(8);
+      expect(tailed.data.daily[0]?.tvl_usd).toBe(2);
+      expect(tailed.data.daily[7]?.tvl_usd).toBe(9);
+      expect(tailed.data.note).toMatch(/not the full chart/);
     }
   });
 

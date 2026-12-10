@@ -16,6 +16,7 @@ import type { AppConfig } from "../../types.js";
 import { assertAddress } from "../../utils/safety.js";
 import { ethereumExplorerRead } from "../chain/ethereumReads.js";
 import {
+  ETHEREUM_EXTENDED_QUOTE_ANCHORS,
   ETHEREUM_MAJOR_QUOTE_ANCHORS,
   ETHEREUM_WETH_ANCHOR,
   loadEthereumQuotePairs,
@@ -36,6 +37,12 @@ const MAJOR_ACTIVITY_NOTE =
   "swaps stays empty. A missing volume, liquidity, or transaction count stays null and is not scored as zero. " +
   "This is not PulseX. " +
   "Pools include Ethereum WETH, USDC, USDT, or DAI. On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
+
+const EXTENDED_ACTIVITY_NOTE =
+  "DexScreener publishes pair volume and transaction counts, not individual swaps. " +
+  "swaps stays empty. A missing volume, liquidity, or transaction count stays null and is not scored as zero. " +
+  "This is not PulseX. " +
+  "Pools include Ethereum WETH, USDC, USDT, DAI, or WBTC. On PulseChain those same addresses are state-fork copies, not bridged e* tokens. WBTC here is not bridged eWBTC.";
 
 /** Public Uniswap routers used only to classify explorer transactions. Not a spend list. */
 const ETHEREUM_ROUTERS: ReadonlyArray<{ name: string; address: Address }> = [
@@ -186,14 +193,18 @@ function stamp(
     universe,
     partial,
     anchors:
-      universe === "major"
-        ? ETHEREUM_MAJOR_QUOTE_ANCHORS.map((row) => row.address)
-        : [ETHEREUM_WETH_ANCHOR],
+      universe === "extended"
+        ? ETHEREUM_EXTENDED_QUOTE_ANCHORS.map((row) => row.address)
+        : universe === "major"
+          ? ETHEREUM_MAJOR_QUOTE_ANCHORS.map((row) => row.address)
+          : [ETHEREUM_WETH_ANCHOR],
     anchor_address: ETHEREUM_WETH_ANCHOR,
     identity_note: `${SAME_ADDRESS_DISTINCTION} ${
-      universe === "major"
-        ? "On PulseChain those WETH, USDC, USDT, and DAI addresses are state-fork copies, not bridged e* tokens."
-        : WETH_NOTE
+      universe === "extended"
+        ? "On PulseChain those WETH, USDC, USDT, DAI, and WBTC addresses are state-fork copies, not bridged e* tokens."
+        : universe === "major"
+          ? "On PulseChain those WETH, USDC, USDT, and DAI addresses are state-fork copies, not bridged e* tokens."
+          : WETH_NOTE
     }`,
   };
 }
@@ -204,7 +215,12 @@ function activityNote(
   partial: boolean,
   failure: string,
 ): string {
-  const base = universe === "major" ? MAJOR_ACTIVITY_NOTE : ACTIVITY_NOTE;
+  const base =
+    universe === "extended"
+      ? EXTENDED_ACTIVITY_NOTE
+      : universe === "major"
+        ? MAJOR_ACTIVITY_NOTE
+        : ACTIVITY_NOTE;
   if (partial) {
     return `${base} One or more anchor reads failed, so this list is partial and was not treated as empty.`;
   }
@@ -232,7 +248,12 @@ export async function ethereumSmartMoneyFeed(
           return a.pair_address.localeCompare(b.pair_address);
         });
   const paged = pageRows(ranked, skip, first);
-  const major = loaded.universe === "major";
+  const method =
+    loaded.universe === "extended"
+      ? "DexScreener Ethereum WETH, USDC, USDT, DAI, and WBTC pools by 24h volume"
+      : loaded.universe === "major"
+        ? "DexScreener Ethereum WETH, USDC, USDT, and DAI pools by 24h volume"
+        : "DexScreener Ethereum WETH pools by 24h volume";
   return {
     ...stamp(loaded.source_error, loaded.universe, loaded.partial),
     minUsd,
@@ -245,9 +266,7 @@ export async function ethereumSmartMoneyFeed(
       definition:
         "High-signal here means DexScreener h24 volume strictly greater than minUsd. It is not a labeled whale database.",
     },
-    method: major
-      ? "DexScreener Ethereum WETH, USDC, USDT, and DAI pools by 24h volume"
-      : "DexScreener Ethereum WETH pools by 24h volume",
+    method,
     confidence: "low" as const,
     note: activityNote(
       loaded.universe,
@@ -296,7 +315,12 @@ export async function ethereumRecentActivity(
         pair: null,
         token: null,
         minUsd: input.minUsd ?? null,
-        scope: loaded.universe === "major" ? "major_quotes" : "weth_anchor",
+        scope:
+          loaded.universe === "extended"
+            ? "extended_quotes"
+            : loaded.universe === "major"
+              ? "major_quotes"
+              : "weth_anchor",
       },
       incomplete: closed ? false : paged.incomplete,
       method: "DexScreener Ethereum pair activity. Individual swaps are not in this source.",

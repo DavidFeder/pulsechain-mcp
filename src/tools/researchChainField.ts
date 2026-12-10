@@ -18,13 +18,13 @@ export const researchChainField = z
 /**
  * DexScreener quote-asset set for chain=ethereum rankings and activity.
  * Omit or "weth" keeps the WETH-only read. "major" also includes USDC, USDT, and DAI.
- * This is not a swap quote.
+ * "extended" adds WBTC to that set. This is not a swap quote.
  */
 export const ethereumQuotesField = z
-  .enum(["weth", "major"])
+  .enum(["weth", "major", "extended"])
   .optional()
   .describe(
-    'Ethereum DexScreener quote set. Omit or "weth" keeps WETH pools. "major" also includes USDC, USDT, and DAI. Rejected unless chain is ethereum. Not a swap quote and not a transaction.',
+    'Ethereum DexScreener quote set. Omit or "weth" keeps WETH pools. "major" also includes USDC, USDT, and DAI. "extended" adds WBTC. Rejected unless chain is ethereum. Not a swap quote and not a transaction.',
   );
 
 /** PulseChain calls do not accept the Ethereum quote-set argument. */

@@ -1193,6 +1193,74 @@ describe("ethereum WETH rankings", () => {
     expect(body.ok).toBe(false);
     expect(body.error).toMatch(/quotes/);
   });
+
+  it("quotes=extended adds WBTC and still dedupes pair addresses", async () => {
+    const { ETHEREUM_USDC_ADDRESS } = await import("../src/data/researchChain.js");
+    const { FORK_WETH_ADDRESS, PWBTC_ADDRESS } = await import("../src/constants.js");
+    const { resetDexScreenerSpacing } = await import("../src/data/dexscreener.js");
+    resetDexScreenerSpacing();
+    const shared = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const wbtcPair = "0xcccccccccccccccccccccccccccccccccccccccc";
+    const altToken = "0x9999999999999999999999999999999999999999";
+    const row = (
+      pairAddress: string,
+      base: { address: string; symbol: string; name: string },
+      quote: { address: string; symbol: string; name: string },
+    ) => ({
+      chainId: "ethereum",
+      dexId: "uniswap",
+      url: `https://dexscreener.com/ethereum/${pairAddress}`,
+      pairAddress,
+      baseToken: base,
+      quoteToken: quote,
+      volume: { h24: 40 },
+      liquidity: { usd: 1000 },
+      priceUsd: "1",
+    });
+    const fetchImpl = vi.fn(async (url: string) => {
+      const text = String(url).toLowerCase();
+      const weth = {
+        address: FORK_WETH_ADDRESS,
+        symbol: "WETH",
+        name: "Wrapped Ether",
+      };
+      const wbtc = { address: PWBTC_ADDRESS, symbol: "WBTC", name: "Wrapped BTC" };
+      if (text.includes(PWBTC_ADDRESS.toLowerCase())) {
+        return new Response(
+          JSON.stringify([
+            row(shared, { address: altToken, symbol: "ALT", name: "Alt" }, weth),
+            row(wbtcPair, { address: altToken, symbol: "ALT", name: "Alt" }, wbtc),
+          ]),
+          { status: 200 },
+        );
+      }
+      if (text.includes(FORK_WETH_ADDRESS.toLowerCase())) {
+        return new Response(
+          JSON.stringify([
+            row(shared, { address: altToken, symbol: "ALT", name: "Alt" }, weth),
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+    const { ethereumTopPairs } = await import("../src/tools/analytics/ethereumRankings.js");
+    const ranked = await ethereumTopPairs(
+      { httpTimeoutMs: 1000 },
+      { quotes: "extended", limit: 10 },
+      { fetchImpl: fetchImpl as unknown as typeof fetch, skipSpacing: true },
+    );
+    expect(ranked.universe).toBe("extended");
+    expect(ranked.partial).toBe(false);
+    expect(ranked.anchors).toContain(PWBTC_ADDRESS);
+    expect(ranked.anchors).toContain(ETHEREUM_USDC_ADDRESS);
+    expect(ranked.pairs.map((pair) => pair.pair_address).sort()).toEqual(
+      [shared, wbtcPair].sort(),
+    );
+    expect(ranked.note).toMatch(/WBTC/);
+    expect(ranked.note).toMatch(/not bridged e\* tokens/);
+    expect(ranked.signing).toBe(false);
+  });
 });
 
 describe("ethereum scam alerts", () => {

@@ -870,9 +870,75 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     const row = await ethTokenSafety(loadConfig({}), HEX);
     expect(row.chainId).toBe(1);
     expect(row.liquidity_usd).toBeNull();
+    expect(row.age_days).toBeNull();
     expect(row.factors.liquidity).toBeUndefined();
     expect(row.signing).toBe(false);
     expect(row.limitations.join(" ")).toMatch(/omitted/);
+  });
+
+  it("uses published DexScreener liquidity and pair age and does not zero a missing figure", async () => {
+    setMultiRpcFetch(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method?: string };
+      if (body.method === "eth_chainId") return jsonRpc("0x1");
+      return jsonRpc(`0x${"0".repeat(63)}1`);
+    }, "ethereum");
+    const created = Math.floor(Date.now() / 1000) - 10 * 86_400;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/tokens/v1/")) {
+        return new Response(
+          JSON.stringify([
+            {
+              chainId: "ethereum",
+              dexId: "uniswap",
+              pairAddress: OWNER,
+              baseToken: { address: HEX, symbol: "HEX", name: "HEX" },
+              quoteToken: { address: OWNER, symbol: "WETH", name: "WETH" },
+              priceUsd: "0.01",
+              liquidity: { usd: 25_000 },
+              pairCreatedAt: created,
+            },
+            {
+              chainId: "ethereum",
+              dexId: "uniswap",
+              pairAddress: "0x1111111111111111111111111111111111111111",
+              baseToken: { address: HEX, symbol: "HEX", name: "HEX" },
+              quoteToken: { address: OWNER, symbol: "USDC", name: "USDC" },
+              priceUsd: "0.01",
+              liquidity: { usd: 5_000 },
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/holders")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                address: { hash: OWNER, is_contract: false },
+                value: "10",
+                token: { total_supply: "100" },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ status: "0", result: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const row = await ethTokenSafety(loadConfig({}), HEX);
+    expect(row.liquidity_usd).toBe(30_000);
+    expect(row.pair_count).toBe(2);
+    expect(row.age_days).toBeGreaterThan(9);
+    expect(row.age_days).toBeLessThan(11);
+    expect(row.factors.liquidity).toBeDefined();
+    expect(row.factors.age).toBeDefined();
+    expect(row.signing).toBe(false);
+    expect(row.price_pls).toBeUndefined();
   });
 });
 

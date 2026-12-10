@@ -262,8 +262,9 @@ export function registerTierATools(
       "DefiLlama high-level PulseChain chain TVL snapshot (keyless api.llama.fi). " +
       "Advisory third-party estimate; source=defillama. Fail-soft on upstream issues. " +
       "Optional chain=ethereum reads the exact DefiLlama chain name Ethereum " +
-      "(not EthereumClassic or EthereumPoW; research-only, no signing). " +
-      "Omit chain for the PulseChain snapshot. The tool name is historical.",
+      "(not EthereumClassic or EthereumPoW; research-only, no signing) and the " +
+      "last 8 historical TVL points. A failed history read leaves daily empty and " +
+      "keeps the snapshot. Omit chain for the PulseChain snapshot. The tool name is historical.",
     category: "analytics",
     inputSchema: {
       chain: researchChainField,
