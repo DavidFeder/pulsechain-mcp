@@ -525,6 +525,8 @@ describe("tool list and schemas", () => {
       "get_holder_leagues",
       "get_token_price",
       "get_token_liquidity",
+      "get_token_history",
+      "get_market_overview",
       "hex_stake_summary",
       "get_bridge_stats",
     ]) {
@@ -534,12 +536,15 @@ describe("tool list and schemas", () => {
       );
       const txHash = `0x${"ab".repeat(32)}`;
       const parsed = plain.schemas.get(name)?.safeParse(
-        name === "get_block" ||
+          name === "get_block" ||
           name === "get_gas_price" ||
           name === "estimate_gas" ||
           name === "blockscout_event_logs" ||
-          name === "hex_global_state"
+          name === "hex_global_state" ||
+          name === "get_market_overview"
           ? {}
+          : name === "get_token_history"
+            ? { address: HEX }
           : name === "get_transaction"
             ? { hash: txHash }
           : name === "read_contract"

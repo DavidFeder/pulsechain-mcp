@@ -47,6 +47,10 @@ import {
   compareResearchAddress,
   parseResearchChain,
 } from "../../data/researchChain.js";
+import {
+  getEthereumMarketOverview,
+  getEthereumTokenHistory,
+} from "../../data/defillama.js";
 import { researchChainField } from "../researchChainField.js";
 import { curatedBridgeBalances } from "../../data/omnibridge.js";
 import { ethGetTokenInfo } from "../chain/ethereumReads.js";
@@ -360,7 +364,10 @@ export function registerFreeTierAnalyticsTools(
     name: "get_token_history",
     description:
       "Historical daily price/volume/liquidity from PulseX tokenDayData " +
-      "(subgraph). Returns up to 90 days of public day candles.",
+      "(subgraph). Returns up to 90 days of public day candles. " +
+      "Optional chain=ethereum reads DefiLlama daily price points for that " +
+      "Ethereum contract. A missing series is empty. Open, high, low, and " +
+      "volume are not invented. Omit chain for the PulseX candles.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
@@ -372,10 +379,14 @@ export function registerFreeTierAnalyticsTools(
         .default(30)
         .describe("Number of days (max 90)"),
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
       const address = assertAddress(args.address as string);
       const days = Math.min((args.days as number) ?? 30, 90);
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await getEthereumTokenHistory(cfg, address, days));
+      }
       const version = asVersion(args.version);
       const { tokenDayDatas } = await fetchTokenDayData(
         cfg,
@@ -615,12 +626,18 @@ export function registerFreeTierAnalyticsTools(
     description:
       "Aggregate PulseX market stats: TVL (totalLiquidityUSD), cumulative " +
       "volume, pair/tx counts, recent daily volumes, PLS price. From public " +
-      "PulseX factory + day data.",
+      "PulseX factory + day data. Optional chain=ethereum reads DefiLlama " +
+      "Ethereum TVL and the last 8 historical TVL points. Volume, pair counts, " +
+      "PLS price, and gainers stay empty on that path. Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await getEthereumMarketOverview(cfg));
+      }
       const version = asVersion(args.version);
       const [factories, days, bundle, topTokens] = await Promise.all([
         fetchFactories(cfg, version),
@@ -1061,7 +1078,8 @@ export function registerFreeTierAnalyticsTools(
       "LIMITED: daily inflow/outflow event series require bridge indexers " +
       "(not available via public PulseX/BlockScout alone). Documents gaps. " +
       "Optional chain=ethereum reads curated OmniBridge mediator balances " +
-      "(balanceOf the Ethereum token mediator and totalSupply of the bridged e* token). " +
+      "(balanceOf the Ethereum token mediator, mediatorBalance on both token mediators, " +
+      "and totalSupply of the bridged e* token). " +
       "That path does not invent inflow or outflow and does not relay. " +
       "Omit chain for the PulseX liquidity proxy.",
     category: "analytics",

@@ -95,6 +95,38 @@ export function buildDefiLlamaProtocolsUrl(
   return `${base.replace(/\/$/, "")}/protocols`;
 }
 
+/** Exact `/v2/chains` name for Ethereum mainnet. Not EthereumClassic. */
+export const DEFILLAMA_ETHEREUM_CHAIN = "Ethereum" as const;
+
+/** Coin charts live on a different host from chain TVL. */
+export const DEFILLAMA_COINS_API_BASE = "https://coins.llama.fi" as const;
+
+/** PulseX overview reads 8 day rows. The Ethereum TVL window matches that length. */
+export const ETHEREUM_MARKET_TVL_DAYS = 8;
+
+export function buildDefiLlamaHistoricalChainTvlUrl(
+  chain: string = DEFILLAMA_ETHEREUM_CHAIN,
+  base: string = DEFILLAMA_API_BASE,
+): string {
+  return `${base.replace(/\/$/, "")}/v2/historicalChainTvl/${encodeURIComponent(chain)}`;
+}
+
+export function buildDefiLlamaCoinChartUrl(
+  address: string,
+  span: number,
+  start: number,
+  base: string = DEFILLAMA_COINS_API_BASE,
+): string {
+  const coin = `ethereum:${address.toLowerCase()}`;
+  const url = new URL(
+    `${base.replace(/\/$/, "")}/chart/${coin}`,
+  );
+  url.searchParams.set("start", String(start));
+  url.searchParams.set("span", String(span));
+  url.searchParams.set("period", "1d");
+  return url.toString();
+}
+
 // ---------------------------------------------------------------------------
 // Normalization (pure / unit-testable)
 // ---------------------------------------------------------------------------
@@ -373,4 +405,259 @@ export async function getPulseChainProtocols(
     category: options.category,
   });
   return { ok: true, source: "defillama", advisory: true, data };
+}
+
+/** Exact name match. "Ethereum" does not select EthereumClassic or EthereumPoW. */
+export function findNamedChainRow(
+  body: unknown,
+  name: string,
+): Record<string, unknown> | null {
+  if (!Array.isArray(body)) return null;
+  for (const item of body) {
+    const rec = asRecord(item);
+    if (rec && rec.name === name) return rec;
+  }
+  return null;
+}
+
+export interface HistoricalTvlPoint {
+  date: string;
+  timestamp: number;
+  tvl_usd: number;
+}
+
+/** Keep the last `limit` points that have both a unix date and a finite TVL. */
+export function normalizeHistoricalChainTvl(
+  body: unknown,
+  limit: number,
+): HistoricalTvlPoint[] {
+  if (!Array.isArray(body)) return [];
+  const rows: HistoricalTvlPoint[] = [];
+  for (const item of body) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const timestamp = numOrNull(rec.date);
+    const tvl = numOrNull(rec.tvl);
+    if (timestamp == null || tvl == null) continue;
+    rows.push({
+      date: new Date(timestamp * 1000).toISOString().slice(0, 10),
+      timestamp,
+      tvl_usd: tvl,
+    });
+  }
+  const cap = Math.min(Math.max(limit, 1), 90);
+  return rows.slice(-cap);
+}
+
+export interface EthereumMarketOverview {
+  chain: "ethereum";
+  chainId: 1;
+  researchOnly: true;
+  signing: false;
+  tvl_usd: number | null;
+  token_symbol: string | null;
+  gecko_id: string | null;
+  daily: HistoricalTvlPoint[];
+  volume_24h: null;
+  volume_change_24h: null;
+  pls_price_usd: null;
+  pair_count: null;
+  tx_count: null;
+  top_gainers: [];
+  top_losers: [];
+  method: string;
+  confidence: "medium" | "low";
+  advisory: true;
+  source: "defillama";
+  error: string | null;
+  note: string;
+}
+
+const ETHEREUM_MARKET_NOTE =
+  "TVL is a DefiLlama estimate. Volume, pair counts, PLS price, and gainers are PulseX fields and are not filled in for Ethereum.";
+
+/**
+ * Ethereum chain TVL from the public DefiLlama API.
+ * Missing rows stay null. PulseX volume and gainers are not invented.
+ */
+export async function getEthereumMarketOverview(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  options: DefiLlamaFetchOptions = {},
+): Promise<EthereumMarketOverview> {
+  const [chains, history] = await Promise.all([
+    defillamaGetJson(buildDefiLlamaChainsUrl(), config, options),
+    defillamaGetJson(buildDefiLlamaHistoricalChainTvlUrl(), config, options),
+  ]);
+  const row = chains.ok
+    ? findNamedChainRow(chains.body, DEFILLAMA_ETHEREUM_CHAIN)
+    : null;
+  const daily = history.ok
+    ? normalizeHistoricalChainTvl(history.body, ETHEREUM_MARKET_TVL_DAYS)
+    : [];
+  const errors: string[] = [];
+  if (!chains.ok) errors.push(chains.reason);
+  else if (!row) errors.push("Ethereum row not found in DefiLlama /v2/chains");
+  if (!history.ok) errors.push(history.reason);
+  return {
+    chain: "ethereum",
+    chainId: 1,
+    researchOnly: true,
+    signing: false,
+    tvl_usd: row ? numOrNull(row.tvl) : null,
+    token_symbol: row ? strOrNull(row.tokenSymbol) : null,
+    gecko_id: row ? strOrNull(row.gecko_id) : null,
+    daily,
+    volume_24h: null,
+    volume_change_24h: null,
+    pls_price_usd: null,
+    pair_count: null,
+    tx_count: null,
+    top_gainers: [],
+    top_losers: [],
+    method:
+      "DefiLlama /v2/chains Ethereum row and /v2/historicalChainTvl/Ethereum",
+    confidence: row && daily.length > 0 ? "medium" : "low",
+    advisory: true,
+    source: "defillama",
+    error: errors.length > 0 ? errors.join("; ") : null,
+    note: ETHEREUM_MARKET_NOTE,
+  };
+}
+
+export interface EthereumTokenPricePoint {
+  date: string;
+  timestamp: number;
+  price_usd: number;
+  volume: null;
+}
+
+export interface EthereumTokenHistory {
+  chain: "ethereum";
+  chainId: 1;
+  researchOnly: true;
+  signing: false;
+  address: string;
+  requestedDays: number;
+  days: number;
+  found: boolean;
+  symbol: string | null;
+  decimals: number | null;
+  upstream_confidence: number | null;
+  history: EthereumTokenPricePoint[];
+  method: string;
+  confidence: "medium" | "low";
+  source: "defillama";
+  error: string | null;
+  note: string;
+}
+
+/** Pull the ethereum:address coin. A missing coin is not a zero-price series. */
+export function normalizeEthereumCoinChart(
+  body: unknown,
+  address: string,
+  limit: number,
+): {
+  days: number;
+  found: boolean;
+  symbol: string | null;
+  decimals: number | null;
+  upstream_confidence: number | null;
+  history: EthereumTokenPricePoint[];
+} | null {
+  const root = asRecord(body);
+  const coins = asRecord(root?.coins);
+  if (!coins) return null;
+  const wanted = `ethereum:${address.toLowerCase()}`;
+  const key = Object.keys(coins).find((item) => item.toLowerCase() === wanted);
+  const coin = key ? asRecord(coins[key]) : null;
+  if (!coin) return null;
+  const prices = Array.isArray(coin.prices) ? coin.prices : [];
+  const history: EthereumTokenPricePoint[] = [];
+  for (const point of prices) {
+    const row = asRecord(point);
+    if (!row) continue;
+    const timestamp = numOrNull(row.timestamp);
+    const price = numOrNull(row.price);
+    if (timestamp == null || price == null) continue;
+    history.push({
+      date: new Date(timestamp * 1000).toISOString().slice(0, 10),
+      timestamp,
+      price_usd: price,
+      volume: null,
+    });
+  }
+  const cap = Math.min(Math.max(limit, 1), 90);
+  const sliced = history.slice(-cap);
+  return {
+    days: sliced.length,
+    found: sliced.length > 0,
+    symbol: strOrNull(coin.symbol),
+    decimals: numOrNull(coin.decimals),
+    upstream_confidence: numOrNull(coin.confidence),
+    history: sliced,
+  };
+}
+
+const ETHEREUM_HISTORY_NOTE =
+  "Daily DefiLlama price points for the Ethereum contract. Open, high, low, and volume are not in this source and are not invented. This is not a PulseX candle.";
+
+/**
+ * Public daily prices for an Ethereum token. An unlisted contract returns an
+ * empty history instead of a made-up close.
+ */
+export async function getEthereumTokenHistory(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  address: string,
+  days: number,
+  options: DefiLlamaFetchOptions & { now?: number } = {},
+): Promise<EthereumTokenHistory> {
+  const requestedDays = Math.min(Math.max(Math.trunc(days) || 1, 1), 90);
+  const now = options.now ?? Math.floor(Date.now() / 1000);
+  const start = now - requestedDays * 86_400;
+  const url = buildDefiLlamaCoinChartUrl(address, requestedDays, start);
+  const res = await defillamaGetJson(url, config, options);
+  const base = {
+    chain: "ethereum" as const,
+    chainId: 1 as const,
+    researchOnly: true as const,
+    signing: false as const,
+    address: address.toLowerCase(),
+    requestedDays,
+    method: "DefiLlama coins.llama.fi daily price points",
+    source: "defillama" as const,
+    note: ETHEREUM_HISTORY_NOTE,
+  };
+  if (!res.ok) {
+    return {
+      ...base,
+      days: 0,
+      found: false,
+      symbol: null,
+      decimals: null,
+      upstream_confidence: null,
+      history: [],
+      confidence: "low",
+      error: res.reason,
+    };
+  }
+  const parsed = normalizeEthereumCoinChart(res.body, address, requestedDays);
+  if (!parsed || !parsed.found) {
+    return {
+      ...base,
+      days: 0,
+      found: false,
+      symbol: parsed?.symbol ?? null,
+      decimals: parsed?.decimals ?? null,
+      upstream_confidence: parsed?.upstream_confidence ?? null,
+      history: [],
+      confidence: "low",
+      error: "DefiLlama published no daily prices for this Ethereum contract.",
+    };
+  }
+  return {
+    ...base,
+    ...parsed,
+    confidence: "medium",
+    error: null,
+  };
 }
