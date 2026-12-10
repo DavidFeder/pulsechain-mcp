@@ -5,6 +5,9 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-09
+Optional Ethereum mainnet research reads on existing tools via `chain=ethereum` (balance, token, contract, block, explorer history). No Ethereum signing. PulseChain defaults unchanged.
+
 ## [1.1.0] - 2026-12-09
 
 Publish-readiness housekeeping. No tool or wallet behavior change. npm metadata and `server.json` for the MCP registry, `npx -y pulsechain-mcp` install docs, explorer links follow `PULSECHAIN_EXPLORER_API`, and the `ws` high pulled in through viem is resolved.

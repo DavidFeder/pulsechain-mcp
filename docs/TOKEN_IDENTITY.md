@@ -80,6 +80,25 @@ Resource: `pulsechain://tokens/core` embeds dual-DAI and token-origin guidance.
 
 ---
 
+## Same address on Ethereum (optional research)
+
+`chain=ethereum` on `get_balance`, `get_token_balance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction_history`, and `get_token_transfers` reads Ethereum mainnet (chain 1). It does not sign. PulseChain calls that omit `chain` are unchanged, including symbol rules below.
+
+When both chains are in play, the same `0x` is not the same asset:
+
+| Ethereum original | PulseChain same address | PulseChain bridged (different address) |
+|-------------------|-------------------------|----------------------------------------|
+| DAI `0x6B17…` | pDAI (state-fork, not $1) | bridged DAI `0xefD7…` (`DAI`) |
+| HEX `0x2b59…` | **pHEX** (preferred HEX exception) | eHEX `0x57fd…` |
+| USDT `0xdAC1…` | forked USDT | eUSDT `0x0Cb6…` |
+| USDC `0xA0b8…` | state-fork copy, not eUSDC | eUSDC `0x15D3…` |
+| WETH `0xC02a…` | forked WETH | bridged WETH `0x02Dc…` |
+| WBTC `0x2260…` | pWBTC (typically useless) | eWBTC `0xb17D…` |
+
+On Ethereum, symbols `DAI`, `HEX`, `USDC`, `USDT`, `WETH`, and `WBTC` resolve to those originals. `e*` and `p*` names stay PulseChain-only. `e*` is still bridged (legitimate). `p*` is still the state-fork copy (typically useless), except **pHEX**.
+
+---
+
 ## HEX stake tools
 
 | Tool | pHEX | eHEX |

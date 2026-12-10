@@ -12,6 +12,16 @@ export interface ExplorerResponse<T = unknown> {
 
 export interface ExplorerGetOptions {
   timeoutMs?: number;
+  /** BlockScout/Etherscan base. Unset uses `config.explorerApi` (PulseChain). */
+  explorerApi?: string;
+  /** Optional `apikey` query value. Never copied into error text. */
+  apiKey?: string;
+  /** Env var named when this base fails. Default `PULSECHAIN_EXPLORER_API`. */
+  explorerEnvVar?: string;
+}
+
+function redactExplorerUrl(url: string): string {
+  return url.replace(/([?&]api[_-]?key=)[^&]*/gi, "$1[REDACTED]");
 }
 
 /**
@@ -30,11 +40,22 @@ export function buildExplorerUrl(
 }
 
 function explorerFailure(
-  config: AppConfig,
+  base: string,
   message: string,
   status?: number,
+  explorerEnvVar = "PULSECHAIN_EXPLORER_API",
 ): ExplorerError {
-  return new ExplorerError(message, status, config.explorerApi);
+  const extra =
+    (status === 401 || status === 403) &&
+    explorerEnvVar === "ETHEREUM_EXPLORER_API"
+      ? " This host may require ETHEREUM_EXPLORER_API_KEY."
+      : "";
+  return new ExplorerError(
+    `${message}${extra}`,
+    status,
+    base,
+    explorerEnvVar,
+  );
 }
 
 /**
@@ -49,7 +70,19 @@ export async function explorerGet<T = unknown>(
   options: ExplorerGetOptions = {},
 ): Promise<T> {
   const timeoutMs = options.timeoutMs ?? config.httpTimeoutMs;
-  const url = buildExplorerUrl(config.explorerApi, params);
+  const base = options.explorerApi ?? config.explorerApi;
+  const envVar = options.explorerEnvVar ?? "PULSECHAIN_EXPLORER_API";
+  const query: Record<string, string | number | undefined | null> = { ...params };
+  if (
+    options.apiKey &&
+    query.apikey === undefined &&
+    query.apiKey === undefined
+  ) {
+    query.apikey = options.apiKey;
+  }
+  const url = buildExplorerUrl(base, query);
+  const fail = (message: string, status?: number) =>
+    explorerFailure(base, message, status, envVar);
 
   try {
     const res = await httpFetch(
@@ -59,14 +92,17 @@ export async function explorerGet<T = unknown>(
     );
 
     if (!res.ok) {
-      throw explorerFailure(config, `HTTP ${res.status} for ${url}`, res.status);
+      throw fail(
+        `HTTP ${res.status} for ${redactExplorerUrl(url)}`,
+        res.status,
+      );
     }
 
     let body: ExplorerResponse<T>;
     try {
       body = (await res.json()) as ExplorerResponse<T>;
     } catch {
-      throw explorerFailure(config, "Invalid JSON response from explorer API");
+      throw fail("Invalid JSON response from explorer API");
     }
 
     // BlockScout / Etherscan style: status "0" indicates error, with some soft cases
@@ -81,7 +117,7 @@ export async function explorerGet<T = unknown>(
         // Return empty-ish result rather than throwing
         return (Array.isArray(body.result) ? body.result : []) as T;
       }
-      throw explorerFailure(config, body.message || "Explorer API error");
+      throw fail(body.message || "Explorer API error");
     }
 
     return body.result;
@@ -91,10 +127,7 @@ export async function explorerGet<T = unknown>(
     if (isAbortError(err)) {
       throw new TimeoutError("explorer API", timeoutMs);
     }
-    throw explorerFailure(
-      config,
-      err instanceof Error ? err.message : "Explorer request failed",
-    );
+    throw fail(err instanceof Error ? err.message : "Explorer request failed");
   }
 }
 
@@ -108,18 +141,23 @@ export async function getAccountTxList(
   page = 1,
   offset = 10,
   sort: "asc" | "desc" = "desc",
+  read?: ExplorerGetOptions,
 ): Promise<unknown> {
   const addr = assertAddress(address);
-  return explorerGet(config, {
-    module: "account",
-    action: "txlist",
-    address: addr,
-    startblock: "0",
-    endblock: "99999999",
-    page,
-    offset,
-    sort,
-  });
+  return explorerGet(
+    config,
+    {
+      module: "account",
+      action: "txlist",
+      address: addr,
+      startblock: "0",
+      endblock: "99999999",
+      page,
+      offset,
+      sort,
+    },
+    read,
+  );
 }
 
 export async function getAccountTokenTransfers(
@@ -129,20 +167,24 @@ export async function getAccountTokenTransfers(
     contractAddress?: string;
     page?: number;
     offset?: number;
-  } = {},
+  } & ExplorerGetOptions = {},
 ): Promise<unknown> {
   const addr = assertAddress(address);
-  return explorerGet(config, {
-    module: "account",
-    action: "tokentx",
-    address: addr,
-    contractaddress: options.contractAddress
-      ? assertAddress(options.contractAddress)
-      : undefined,
-    page: options.page ?? 1,
-    offset: options.offset ?? 10,
-    sort: "desc",
-  });
+  return explorerGet(
+    config,
+    {
+      module: "account",
+      action: "tokentx",
+      address: addr,
+      contractaddress: options.contractAddress
+        ? assertAddress(options.contractAddress)
+        : undefined,
+      page: options.page ?? 1,
+      offset: options.offset ?? 10,
+      sort: "desc",
+    },
+    options,
+  );
 }
 
 export async function getAccountInternalTxs(
@@ -188,13 +230,18 @@ export async function getAccountTokenList(
 export async function getTokenInfo(
   config: AppConfig,
   contractAddress: string,
+  read?: ExplorerGetOptions,
 ): Promise<unknown> {
   const addr = assertAddress(contractAddress);
-  return explorerGet(config, {
-    module: "token",
-    action: "getToken",
-    contractaddress: addr,
-  });
+  return explorerGet(
+    config,
+    {
+      module: "token",
+      action: "getToken",
+      contractaddress: addr,
+    },
+    read,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -408,7 +455,7 @@ export async function explorerV2Get<T = unknown>(
     );
     if (!res.ok) {
       throw explorerFailure(
-        config,
+        config.explorerApi,
         `HTTP ${res.status} for BlockScout v2 ${path}`,
         res.status,
       );
@@ -421,7 +468,7 @@ export async function explorerV2Get<T = unknown>(
       throw new TimeoutError("explorer API v2", timeoutMs);
     }
     throw explorerFailure(
-      config,
+      config.explorerApi,
       err instanceof Error ? err.message : "Explorer v2 request failed",
     );
   }

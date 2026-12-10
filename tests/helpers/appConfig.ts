@@ -26,5 +26,20 @@ export function testAppConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     ...(overrides.toolProfile !== undefined
       ? { toolProfile: overrides.toolProfile }
       : {}),
+    ...(overrides.ethereumRpcUrlsRaw !== undefined
+      ? { ethereumRpcUrlsRaw: overrides.ethereumRpcUrlsRaw }
+      : {}),
+    ...(overrides.ethereumRpcUrlSingle !== undefined
+      ? { ethereumRpcUrlSingle: overrides.ethereumRpcUrlSingle }
+      : {}),
+    ...(overrides.ethereumExplorerApi !== undefined
+      ? { ethereumExplorerApi: overrides.ethereumExplorerApi }
+      : {}),
+    ...(overrides.ethereumExplorerApiKey !== undefined
+      ? { ethereumExplorerApiKey: overrides.ethereumExplorerApiKey }
+      : {}),
+    ...(overrides.ethereumConfigured !== undefined
+      ? { ethereumConfigured: overrides.ethereumConfigured }
+      : {}),
   };
 }

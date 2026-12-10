@@ -20,10 +20,12 @@ export class ConfigError extends AppError {
 }
 
 export class RpcError extends AppError {
-  constructor(message: string, status?: number) {
+  constructor(message: string, status?: number, guidance?: string) {
     super(
-      `RPC error: ${message}. Check PULSECHAIN_RPC_URLS (or PULSECHAIN_RPC_URL), ` +
-        `network connectivity, and pulsechain_status / pulsechain://rpc/status for active endpoint.`,
+      `RPC error: ${message}. ${
+        guidance ??
+        "Check PULSECHAIN_RPC_URLS (or PULSECHAIN_RPC_URL), network connectivity, and pulsechain_status / pulsechain://rpc/status for active endpoint."
+      }`,
       "RPC_ERROR",
       status,
     );
@@ -31,12 +33,32 @@ export class RpcError extends AppError {
   }
 }
 
+/** PulseChain guidance stays the default. Ethereum reads name their own env vars. */
+export function rpcErrorForChain(
+  chain: "pulsechain" | "ethereum",
+  message: string,
+): RpcError {
+  if (chain === "ethereum") {
+    return new RpcError(
+      message,
+      undefined,
+      "Check ETHEREUM_RPC_URLS (or ETHEREUM_RPC_URL). Ethereum reads use a separate list and do not change PulseChain RPC resolution. Research only — no signing.",
+    );
+  }
+  return new RpcError(message);
+}
+
 export class ExplorerError extends AppError {
-  constructor(message: string, status?: number, base?: string) {
+  constructor(
+    message: string,
+    status?: number,
+    base?: string,
+    overrideEnv = "PULSECHAIN_EXPLORER_API",
+  ) {
     const where =
       base && base.length > 0
-        ? `Base: ${base} (BlockScout-compatible). Set PULSECHAIN_EXPLORER_API to override.`
-        : `Check PULSECHAIN_EXPLORER_API (BlockScout-compatible explorer base).`;
+        ? `Base: ${base} (BlockScout-compatible). Set ${overrideEnv} to override.`
+        : `Check ${overrideEnv} (BlockScout-compatible explorer base).`;
     super(`Explorer API error: ${message}. ${where}`, "EXPLORER_ERROR", status);
     this.name = "ExplorerError";
   }

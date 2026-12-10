@@ -56,6 +56,19 @@ export interface AppConfig {
    * (legacy `pulsechain_*` aliases hidden). `loadConfig` always sets this.
    */
   toolProfile?: ToolProfile;
+  /**
+   * Raw `ETHEREUM_RPC_URLS`. Unset until an Ethereum read, which then applies
+   * public defaults. Never mixed into `rpcUrls`.
+   */
+  ethereumRpcUrlsRaw?: string;
+  /** Raw `ETHEREUM_RPC_URL`. Prepended to the Ethereum list when set. */
+  ethereumRpcUrlSingle?: string;
+  /** Explicit `ETHEREUM_EXPLORER_API`. Unset means the public Blockscout default on an Ethereum read. */
+  ethereumExplorerApi?: string;
+  /** Optional explorer key. Never returned by tools. */
+  ethereumExplorerApiKey?: string;
+  /** True when any `ETHEREUM_*` variable was set. Does not change PulseChain defaults. */
+  ethereumConfigured?: boolean;
 }
 
 /**

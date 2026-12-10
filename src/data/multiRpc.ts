@@ -52,29 +52,61 @@ export interface MultiRpcState {
 
 let state: MultiRpcState | null = null;
 
+/**
+ * Failover pools other than PulseChain. The default `state` above stays the
+ * PulseChain list so existing health, probes, and `get_rpc_health` are unchanged.
+ * Ethereum research reads use the `"ethereum"` pool.
+ */
+const extraPools = new Map<string, MultiRpcState>();
+
+const PULSECHAIN_POOL = "pulsechain";
+
+function poolState(pool = PULSECHAIN_POOL): MultiRpcState | null {
+  if (pool === PULSECHAIN_POOL) return state;
+  return extraPools.get(pool) ?? null;
+}
+
+function setPoolState(pool: string, next: MultiRpcState | null): void {
+  if (pool === PULSECHAIN_POOL) {
+    state = next;
+    return;
+  }
+  if (next === null) extraPools.delete(pool);
+  else extraPools.set(pool, next);
+}
+
 export function getMultiRpcState(): MultiRpcState | null {
   return state;
 }
 
+/** Failover state for a named pool. Default pool is PulseChain. */
+export function getMultiRpcPool(pool = PULSECHAIN_POOL): MultiRpcState | null {
+  return poolState(pool);
+}
+
 export function resetMultiRpcState(): void {
   state = null;
+  extraPools.clear();
 }
 
 /**
  * Initialize or replace multi-RPC tracking state for the given URL list.
+ * `pool` defaults to PulseChain. A non-default pool does not replace PulseChain state.
  */
 export function initMultiRpcState(options: {
   urls: string[];
   timeoutMs: number;
   cooldownMs?: number;
   fetchFn?: typeof fetch;
+  pool?: string;
 }): MultiRpcState {
-  const prev = state;
+  const pool = options.pool ?? PULSECHAIN_POOL;
+  const prev = poolState(pool);
   const health = new Map<string, EndpointHealth>();
   for (const url of options.urls) {
     health.set(url, prev?.health.get(url) ?? { failures: 0 });
   }
-  state = {
+  const next: MultiRpcState = {
     urls: [...options.urls],
     activeUrl:
       prev?.activeUrl && options.urls.includes(prev.activeUrl)
@@ -85,23 +117,28 @@ export function initMultiRpcState(options: {
     cooldownMs: options.cooldownMs ?? RPC_UNHEALTHY_COOLDOWN_MS,
     timeoutMs: options.timeoutMs,
   };
-  return state;
+  setPoolState(pool, next);
+  return next;
 }
 
 /** Test hook: inject fetch implementation used by multi-RPC transport. */
-export function setMultiRpcFetch(fetchFn: typeof fetch | undefined): void {
-  if (state) {
-    state.fetchFn = fetchFn;
-  } else {
-    state = {
-      urls: [],
-      activeUrl: null,
-      health: new Map(),
-      fetchFn,
-      cooldownMs: RPC_UNHEALTHY_COOLDOWN_MS,
-      timeoutMs: 30_000,
-    };
+export function setMultiRpcFetch(
+  fetchFn: typeof fetch | undefined,
+  pool = PULSECHAIN_POOL,
+): void {
+  const current = poolState(pool);
+  if (current) {
+    current.fetchFn = fetchFn;
+    return;
   }
+  setPoolState(pool, {
+    urls: [],
+    activeUrl: null,
+    health: new Map(),
+    fetchFn,
+    cooldownMs: RPC_UNHEALTHY_COOLDOWN_MS,
+    timeoutMs: 30_000,
+  });
 }
 
 function now(): number {
@@ -130,11 +167,16 @@ export function orderUrlsForAttempt(
  * Record a successful request against `url`.
  * @param latencyMs optional round-trip time from the transport/probe
  */
-export function markRpcSuccess(url: string, latencyMs?: number): void {
-  if (!state) return;
-  const prev = state.activeUrl;
-  state.activeUrl = url;
-  const h = state.health.get(url) ?? { failures: 0 };
+export function markRpcSuccess(
+  url: string,
+  latencyMs?: number,
+  pool = PULSECHAIN_POOL,
+): void {
+  const bucket = poolState(pool);
+  if (!bucket) return;
+  const prev = bucket.activeUrl;
+  bucket.activeUrl = url;
+  const h = bucket.health.get(url) ?? { failures: 0 };
   h.failures = 0;
   h.lastSuccessAt = now();
   h.lastError = undefined;
@@ -148,7 +190,7 @@ export function markRpcSuccess(url: string, latencyMs?: number): void {
         ? h.lastLatencyMs
         : Math.round(0.3 * h.lastLatencyMs + 0.7 * h.avgLatencyMs);
   }
-  state.health.set(url, h);
+  bucket.health.set(url, h);
   if (prev !== url) {
     logger.info("Using RPC", {
       url,
@@ -159,15 +201,20 @@ export function markRpcSuccess(url: string, latencyMs?: number): void {
   }
 }
 
-export function markRpcFailure(url: string, error: unknown): void {
-  if (!state) return;
-  const h = state.health.get(url) ?? { failures: 0 };
+export function markRpcFailure(
+  url: string,
+  error: unknown,
+  pool = PULSECHAIN_POOL,
+): void {
+  const bucket = poolState(pool);
+  if (!bucket) return;
+  const h = bucket.health.get(url) ?? { failures: 0 };
   h.failures += 1;
   h.lastFailureAt = now();
   h.lastError =
     error instanceof Error ? error.message : String(error ?? "unknown error");
-  h.cooldownUntil = now() + state.cooldownMs;
-  state.health.set(url, h);
+  h.cooldownUntil = now() + bucket.cooldownMs;
+  bucket.health.set(url, h);
   logger.warn("RPC endpoint failed", {
     url,
     error: h.lastError,
@@ -456,6 +503,11 @@ export function createMultiRpcTransport(options: {
   timeoutMs: number;
   cooldownMs?: number;
   fetchFn?: typeof fetch;
+  /**
+   * Failover pool. Default `pulsechain` is the process-wide PulseChain list.
+   * `ethereum` is a separate list and does not replace PulseChain health.
+   */
+  pool?: string;
 }): Transport {
   if (options.urls.length === 0) {
     throw new Error(
@@ -464,15 +516,19 @@ export function createMultiRpcTransport(options: {
     );
   }
 
+  const pool = options.pool ?? PULSECHAIN_POOL;
   initMultiRpcState({
     urls: options.urls,
     timeoutMs: options.timeoutMs,
     cooldownMs: options.cooldownMs,
     fetchFn: options.fetchFn,
+    pool,
   });
 
   const configuredUrls = [...options.urls];
   const timeoutMs = options.timeoutMs;
+  const failureEnv =
+    pool === PULSECHAIN_POOL ? "PULSECHAIN_RPC_URLS" : "ETHEREUM_RPC_URLS";
 
   // EIP-1193-style provider so viem `custom` can bind `.request`
   const provider = {
@@ -483,7 +539,7 @@ export function createMultiRpcTransport(options: {
       method: string;
       params?: unknown;
     }): Promise<unknown> {
-      const st = state;
+      const st = poolState(pool);
       const urls = st?.urls?.length ? st.urls : configuredUrls;
       const health = st?.health ?? new Map<string, EndpointHealth>();
       // Fresh order every request — respect cooldown
@@ -501,13 +557,13 @@ export function createMultiRpcTransport(options: {
             to,
             fetchImpl,
           );
-          markRpcSuccess(url, latencyMs);
+          markRpcSuccess(url, latencyMs, pool);
           return result;
         } catch (err) {
           lastError = err;
           if (isTransportFailure(err)) {
             // Single mark only (no double-count)
-            markRpcFailure(url, err);
+            markRpcFailure(url, err, pool);
             continue;
           }
           // App-level JSON-RPC error on a live node: do not failover
@@ -515,18 +571,22 @@ export function createMultiRpcTransport(options: {
             err && typeof err === "object" && "latencyMs" in err
               ? Number((err as { latencyMs?: number }).latencyMs)
               : undefined;
-          markRpcSuccess(url, Number.isFinite(lat) ? lat : undefined);
+          markRpcSuccess(url, Number.isFinite(lat) ? lat : undefined, pool);
           throw err;
         }
       }
 
-      throw formatAllEndpointsFailed(configuredUrls.length, lastError);
+      throw formatAllEndpointsFailed(
+        configuredUrls.length,
+        lastError,
+        failureEnv,
+      );
     },
   };
 
   return custom(provider, {
-    key: "pulsechain-multi-rpc",
-    name: "PulseChain Multi-RPC",
+    key: pool === PULSECHAIN_POOL ? "pulsechain-multi-rpc" : `${pool}-multi-rpc`,
+    name: pool === PULSECHAIN_POOL ? "PulseChain Multi-RPC" : "Ethereum Multi-RPC",
     retryCount: 0,
     retryDelay: 0,
   });
@@ -536,6 +596,7 @@ export function createMultiRpcTransport(options: {
 export function formatAllEndpointsFailed(
   tried: number,
   lastError: unknown,
+  envName = "PULSECHAIN_RPC_URLS",
 ): Error {
   const detail =
     lastError instanceof Error
@@ -543,9 +604,13 @@ export function formatAllEndpointsFailed(
       : lastError !== undefined && lastError !== null
         ? String(lastError)
         : "no detail";
+  const followup =
+    envName === "PULSECHAIN_RPC_URLS"
+      ? "Check PULSECHAIN_RPC_URLS order/local node, then get_rpc_health or pulsechain://rpc/status."
+      : `Check ${envName}. Ethereum research reads use a separate RPC list and do not change PulseChain failover.`;
   return new Error(
     `All RPC endpoints failed (${tried} tried). Last error: ${detail}. ` +
-      `Check PULSECHAIN_RPC_URLS order/local node, then get_rpc_health or pulsechain://rpc/status.`,
+      followup,
   );
 }
 

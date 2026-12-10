@@ -8,7 +8,8 @@ import {
   type PublicClient,
   type Transport,
 } from "viem";
-import { pulsechain, pulsechainV4 } from "viem/chains";
+import { mainnet, pulsechain, pulsechainV4 } from "viem/chains";
+import { ethereumReadTargets } from "../config.js";
 import {
   DEFAULT_EXPLORER_API,
   DEFAULT_EXPLORER_UI,
@@ -16,13 +17,15 @@ import {
   DEFAULT_PULSEX_SUBGRAPH_V2,
   DEFAULT_TESTNET_EXPLORER_API,
   DEFAULT_TESTNET_PULSEX_SUBGRAPH_V1,
+  ETHEREUM_CHAIN_ID,
 } from "../constants.js";
 import type { AppConfig, NetworkMismatchInfo } from "../types.js";
-import { RpcError, mapUnknownError } from "../utils/errors.js";
+import { RpcError, mapUnknownError, rpcErrorForChain } from "../utils/errors.js";
 import { assertAddress, assertTxHash } from "../utils/safety.js";
 import {
   createMultiRpcTransport,
   getActiveRpcUrl,
+  getMultiRpcPool,
   getMultiRpcState,
   getRpcHealthSummary,
   getRpcStatusSnapshot,
@@ -35,6 +38,11 @@ let client: PublicClient | undefined;
 let transport: Transport | undefined;
 /** Fingerprint of urls + timeout + network used to build `client`. */
 let clientKey: string | undefined;
+
+/** Separate Ethereum research client. Never replaces the PulseChain client. */
+let ethClient: PublicClient | undefined;
+let ethKey: string | undefined;
+let ethVerifiedKey: string | undefined;
 
 function clientCacheKey(config: AppConfig): string {
   return `${config.network}|${config.httpTimeoutMs}|${config.rpcUrls.join(",")}`;
@@ -139,7 +147,55 @@ export function resetRpcClient(): void {
   client = undefined;
   transport = undefined;
   clientKey = undefined;
+  ethClient = undefined;
+  ethKey = undefined;
+  ethVerifiedKey = undefined;
   resetMultiRpcState();
+}
+
+/**
+ * Public client for Ethereum mainnet research reads.
+ * Uses the `ethereum` failover pool. Does not touch the PulseChain client.
+ * Verifies `eth_chainId` is 1 once per URL list.
+ */
+export async function getVerifiedEthereumClient(
+  config: AppConfig,
+): Promise<PublicClient> {
+  const targets = ethereumReadTargets(config);
+  const key = `${config.httpTimeoutMs}|${targets.rpcUrls.join(",")}`;
+  if (!ethClient || ethKey !== key) {
+    const existingFetch = getMultiRpcPool("ethereum")?.fetchFn;
+    ethClient = createPublicClient({
+      chain: mainnet,
+      transport: createMultiRpcTransport({
+        urls: targets.rpcUrls,
+        timeoutMs: config.httpTimeoutMs,
+        fetchFn: existingFetch,
+        pool: "ethereum",
+      }),
+    });
+    ethKey = key;
+    ethVerifiedKey = undefined;
+  }
+  if (ethVerifiedKey !== key) {
+    let live: number;
+    try {
+      live = await ethClient.getChainId();
+    } catch (err) {
+      throw rpcErrorForChain(
+        "ethereum",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+    if (live !== ETHEREUM_CHAIN_ID) {
+      throw rpcErrorForChain(
+        "ethereum",
+        `RPC eth_chainId is ${live} but Ethereum research expects chainId ${ETHEREUM_CHAIN_ID}.`,
+      );
+    }
+    ethVerifiedKey = key;
+  }
+  return ethClient;
 }
 
 export {

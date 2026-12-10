@@ -14,6 +14,7 @@ Sending PLS and swaps on PulseX/Piteas have been successful.
 - Smart contract reviews and creation
 - Swap quotes/prices and executions
 - Encrypted agent wallets — send PLS and other tokens to a wallet your agent can control
+- Optional Ethereum mainnet research reads (no signing)
 
 ## Security
 
@@ -91,6 +92,17 @@ Defaults are enough for mainnet research. Add only the variables you need to the
 | `AGENT_WALLET_ENABLED` | `false` (default, research-only) or `true` to sign. |
 | `AGENT_WALLET_MASTER_KEY` | Required only when wallets are on. Do not put it in host config. From a source checkout, use `scripts/start-wallet-mcp.mjs` and a gitignored `.env.wallet`. |
 | `AGENT_WALLET_DIR` | Wallet files. Default `./data/wallets`. One process, one directory. |
+
+### Ethereum research (optional)
+
+Reads only. No signing, quotes, or wallet actions on Ethereum. Leave these unset and PulseChain stays the only chain the defaults touch. Pass `"chain": "ethereum"` on `get_balance`, `get_token_balance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction_history`, and `get_token_transfers`.
+
+| Variable | What it does |
+| --- | --- |
+| `ETHEREUM_RPC_URLS` | Ordered Ethereum RPC list. Unset uses `https://ethereum-rpc.publicnode.com`, then `https://ethereum.publicnode.com`. |
+| `ETHEREUM_RPC_URL` | Legacy single RPC. Prepended when set. |
+| `ETHEREUM_EXPLORER_API` | Etherscan-compatible API. Default `https://eth.blockscout.com/api` (no key). |
+| `ETHEREUM_EXPLORER_API_KEY` | Secret. Only if that explorer host requires a key. |
 
 Do not set `HTTP_TRANSPORT_PORT` for stdio hosts. `npx` installs the published tarball (it already contains `dist/` and does not run the git `prepare` build).
 

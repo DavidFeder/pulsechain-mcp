@@ -48,6 +48,25 @@ if (!npmPackage) {
       `server.json npm identifier ${npmPackage.identifier} != package name ${pkg.name}`,
     );
   }
+  const envVars = Array.isArray(npmPackage.environmentVariables)
+    ? npmPackage.environmentVariables
+    : [];
+  for (const name of [
+    "ETHEREUM_RPC_URLS",
+    "ETHEREUM_RPC_URL",
+    "ETHEREUM_EXPLORER_API",
+    "ETHEREUM_EXPLORER_API_KEY",
+  ]) {
+    if (!envVars.some((entry) => entry.name === name)) {
+      fail(`server.json is missing environment variable ${name}`);
+    }
+  }
+  const explorerKey = envVars.find(
+    (entry) => entry.name === "ETHEREUM_EXPLORER_API_KEY",
+  );
+  if (explorerKey && explorerKey.isSecret !== true) {
+    fail("ETHEREUM_EXPLORER_API_KEY must set isSecret true");
+  }
 }
 
 const serverVersion = constants.match(

@@ -1,3 +1,11 @@
+# Release notes — pulsechain-mcp 1.2.0
+
+## What shipped (1.2.0)
+
+- Optional Ethereum mainnet research reads on existing tools (`chain=ethereum`): native balance, ERC-20 balance and metadata, `eth_call`, blocks, and explorer history. No Ethereum signing.
+- Public defaults when those env vars are unset: `https://ethereum-rpc.publicnode.com` (fallback `https://ethereum.publicnode.com`) and `https://eth.blockscout.com/api` (no key).
+- PulseChain defaults, tool names, and the wallet are unchanged.
+
 # Release notes — pulsechain-mcp 1.0.15
 
 ## What shipped (1.0.15)

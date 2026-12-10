@@ -43,6 +43,9 @@ import {
 } from "../../data/index.js";
 import type { AppConfig, SubgraphVersion } from "../../types.js";
 import { AppError } from "../../utils/errors.js";
+import { parseResearchChain } from "../../data/researchChain.js";
+import { researchChainField } from "../researchChainField.js";
+import { ethGetTokenInfo } from "../chain/ethereumReads.js";
 import { ok } from "../../utils/result.js";
 import { assertAddress } from "../../utils/safety.js";
 import { registerTool } from "../define.js";
@@ -225,14 +228,19 @@ export function registerFreeTierAnalyticsTools(
       "junk rails excluded from total_liquidity_usd — not an oracle). " +
       "Soft-fails when PulseX token entity blips if catalog or explorer can still identify the address " +
       "(partial=true, source_notes). Prefer this or dexscreener_token_pairs over symbol search. " +
-      "For USD price prefer get_token_price; for quotes use pulsex_quote (router) or pulseswap_quote (multi-DEX).",
+      "For USD price prefer get_token_price; for quotes use pulsex_quote (router) or pulseswap_quote (multi-DEX). " +
+      "Optional chain=ethereum reads ERC-20 metadata on Ethereum mainnet (no PulseX) and adds same-address notes versus the PulseChain copy. Research-only, no signing.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
       const address = assertAddress(args.address as string);
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethGetTokenInfo(cfg, address));
+      }
       const version = asVersion(args.version);
 
       const tokenSettled = await Promise.allSettled([

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  DEFAULT_ETHEREUM_EXPLORER_API,
+  DEFAULT_ETHEREUM_RPC_URLS,
   DEFAULT_EXPLORER_API,
   DEFAULT_HTTP_TIMEOUT_MS,
   DEFAULT_LOG_LEVEL,
@@ -26,6 +28,14 @@ const envSchema = z.object({
   /** Optional explicit testnet list (used when network=testnet and no URLS/URL). */
   PULSECHAIN_TESTNET_RPC_URLS: z.string().optional(),
   PULSECHAIN_EXPLORER_API: z.string().url().optional(),
+  /**
+   * Ethereum mainnet research reads only. Unset does not change PulseChain
+   * RPC resolution. Public defaults apply on an explicit chain=ethereum read.
+   */
+  ETHEREUM_RPC_URLS: z.string().optional(),
+  ETHEREUM_RPC_URL: z.string().optional(),
+  ETHEREUM_EXPLORER_API: z.string().url().optional().or(z.literal("")),
+  ETHEREUM_EXPLORER_API_KEY: z.string().optional(),
   PULSEX_SUBGRAPH_V1: z.string().url().optional().or(z.literal("")),
   PULSEX_SUBGRAPH_V2: z.string().url().optional().or(z.literal("")),
   AGENT_WALLET_ENABLED: z
@@ -251,6 +261,97 @@ export function resolveRpcUrls(options: {
 }
 
 /**
+ * Ordered Ethereum RPC list. Does not read PulseChain env or defaults.
+ * Empty input with `useDefaults` returns the public mainnet list.
+ * Empty input without defaults returns `[]` (startup validation).
+ */
+function parseEthereumRpcList(
+  raw: string | undefined,
+  label: string,
+): string[] {
+  try {
+    return parseRpcUrlList(raw);
+  } catch (err) {
+    if (err instanceof ConfigError) {
+      throw new ConfigError(
+        err.message.replace("Invalid RPC URL in list", `Invalid ${label}`),
+      );
+    }
+    throw err;
+  }
+}
+
+export function resolveEthereumRpcUrls(options: {
+  rpcUrlsRaw?: string;
+  rpcUrlSingle?: string;
+  useDefaults: boolean;
+}): string[] {
+  let fromList = parseEthereumRpcList(options.rpcUrlsRaw, "ETHEREUM_RPC_URLS");
+  const single = emptyToUndefined(options.rpcUrlSingle);
+  if (single) {
+    const [normalized] = parseEthereumRpcList(single, "ETHEREUM_RPC_URL");
+    if (!normalized) {
+      throw new ConfigError(
+        `Invalid ETHEREUM_RPC_URL: "${single}". Use an absolute http(s) URL.`,
+      );
+    }
+    if (fromList.length === 0) {
+      fromList = [normalized];
+    } else if (fromList[0] !== normalized) {
+      fromList = [normalized, ...fromList.filter((u) => u !== normalized)];
+    }
+  }
+
+  if (fromList.length === 0) {
+    if (!options.useDefaults) return [];
+    fromList = [...DEFAULT_ETHEREUM_RPC_URLS];
+  }
+
+  const seen = new Set<string>();
+  const deduped: string[] = [];
+  for (const u of fromList) {
+    if (!seen.has(u)) {
+      seen.add(u);
+      deduped.push(u);
+    }
+  }
+  if (deduped.length === 0) {
+    throw new ConfigError(
+      "No Ethereum RPC URLs configured. Set ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL, " +
+        "or omit both so an Ethereum read uses the public defaults.",
+    );
+  }
+  return deduped;
+}
+
+/**
+ * RPC list and explorer base for one Ethereum research read.
+ * Public defaults apply here. PulseChain `rpcUrls` / `explorerApi` are not used.
+ */
+export function ethereumReadTargets(config: {
+  ethereumRpcUrlsRaw?: string;
+  ethereumRpcUrlSingle?: string;
+  ethereumExplorerApi?: string;
+  ethereumExplorerApiKey?: string;
+  httpTimeoutMs?: number;
+}): {
+  rpcUrls: string[];
+  explorerApi: string;
+  explorerApiKey?: string;
+} {
+  const rpcUrls = resolveEthereumRpcUrls({
+    rpcUrlsRaw: config.ethereumRpcUrlsRaw,
+    rpcUrlSingle: config.ethereumRpcUrlSingle,
+    useDefaults: true,
+  });
+  return {
+    rpcUrls,
+    explorerApi: config.ethereumExplorerApi ?? DEFAULT_ETHEREUM_EXPLORER_API,
+    explorerApiKey: emptyToUndefined(config.ethereumExplorerApiKey),
+  };
+}
+
+/**
  * Parse environment into AppConfig.
  * AGENT_WALLET_ENABLED defaults to false (research-only). Signing is opt-in:
  * set AGENT_WALLET_ENABLED=true and a master key. Enabled without a master key
@@ -294,6 +395,31 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     );
   }
   const rpcUrl = rpcUrls[0]!;
+
+  const ethereumRpcUrlsRaw = emptyToUndefined(e.ETHEREUM_RPC_URLS);
+  const ethereumRpcUrlSingle = emptyToUndefined(e.ETHEREUM_RPC_URL);
+  const ethereumExplorerApi = emptyToUndefined(e.ETHEREUM_EXPLORER_API);
+  const ethereumExplorerApiKey = emptyToUndefined(
+    e.ETHEREUM_EXPLORER_API_KEY?.trim(),
+  );
+  if (ethereumRpcUrlsRaw || ethereumRpcUrlSingle) {
+    const checked = resolveEthereumRpcUrls({
+      rpcUrlsRaw: ethereumRpcUrlsRaw,
+      rpcUrlSingle: ethereumRpcUrlSingle,
+      useDefaults: false,
+    });
+    if (checked.length === 0) {
+      throw new ConfigError(
+        "ETHEREUM_RPC_URLS / ETHEREUM_RPC_URL did not contain a usable http(s) URL.",
+      );
+    }
+  }
+  const ethereumConfigured = Boolean(
+    ethereumRpcUrlsRaw ||
+      ethereumRpcUrlSingle ||
+      ethereumExplorerApi ||
+      ethereumExplorerApiKey,
+  );
 
   const agentWalletEnabled = parseBool(e.AGENT_WALLET_ENABLED);
   const agentWalletMasterKey = emptyToUndefined(
@@ -389,5 +515,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     logLevel: (e.LOG_LEVEL ?? DEFAULT_LOG_LEVEL) as LogLevel,
     httpTimeoutMs,
     toolProfile: e.PULSECHAIN_TOOL_PROFILE ?? "slim",
+    ethereumRpcUrlsRaw,
+    ethereumRpcUrlSingle,
+    ethereumExplorerApi,
+    ethereumExplorerApiKey,
+    ethereumConfigured,
   };
 }

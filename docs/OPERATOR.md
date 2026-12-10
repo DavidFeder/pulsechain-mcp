@@ -38,6 +38,19 @@ PULSECHAIN_NETWORK=testnet
 
 PulseChainStats **website** stats are not scraped — only its public JSON-RPC is used.
 
+### Ethereum research (optional)
+
+Separate from the PulseChain list. Unset `ETHEREUM_*` does not change PulseChain RPC, explorer, or tool defaults. A tool call with `chain=ethereum` is research-only (chain id 1, native ETH). It does not sign, quote, prepare, or use the wallet.
+
+| Variable | Default when an Ethereum read runs | Notes |
+|----------|-------------------------------------|--------|
+| `ETHEREUM_RPC_URLS` | `https://ethereum-rpc.publicnode.com`, then `https://ethereum.publicnode.com` | Ordered failover. Not used for PulseChain. |
+| `ETHEREUM_RPC_URL` | prepended when set | Legacy single URL |
+| `ETHEREUM_EXPLORER_API` | `https://eth.blockscout.com/api` | Etherscan-compatible. The default Blockscout host works without a key. |
+| `ETHEREUM_EXPLORER_API_KEY` | unset | Secret. Send only if your explorer host requires `apikey`. |
+
+`get_rpc_health` still reports the PulseChain list only.
+
 ---
 
 ## Environment variables (summary)
@@ -61,6 +74,10 @@ Copy [`.env.example`](../.env.example) → `.env`. Dedicated wallet process: [`.
 | `SWITCH_API_KEY` | empty | Operator-gated Switch only |
 | `HTTP_TRANSPORT_PORT` | empty | If set: HTTP-only (breaks stdio hosts) |
 | `LOG_LEVEL` | `info` | stderr only |
+| `ETHEREUM_RPC_URLS` | public Ethereum list on an Ethereum read | Research-only. Does not replace `PULSECHAIN_RPC_URLS` |
+| `ETHEREUM_RPC_URL` | prepended when set | Legacy single Ethereum RPC |
+| `ETHEREUM_EXPLORER_API` | `https://eth.blockscout.com/api` | No key required for that default |
+| `ETHEREUM_EXPLORER_API_KEY` | empty | Secret. Only when the explorer host requires it |
 
 When `PULSECHAIN_NETWORK=testnet` and explorer/subgraph env vars are unset, the server uses official testnet v4 hosts (`api.scan.v4.testnet.pulsechain.com`, `graph.v4.testnet.pulsechain.com`). `pulsechain_health` and `pulsechain://chain/config` still report `networkMismatch` if you point testnet at the mainnet hosts.
 

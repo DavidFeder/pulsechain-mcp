@@ -27,7 +27,7 @@ Node.js **24.22.1** (Active LTS) or newer on a supported line. **22.23.4** and *
 
 Research-only. No clone and no master key. Do not set `HTTP_TRANSPORT_PORT`.
 
-Optional env (defaults are fine for mainnet): `PULSECHAIN_RPC_URLS`, `PULSECHAIN_RPC_URL`, `PULSECHAIN_NETWORK`, `PULSECHAIN_EXPLORER_API` (BlockScout API; mainnet default `https://api.scan.pulsechain.com/api`; when `PULSECHAIN_NETWORK=testnet` and this is unset, the server uses the v4 testnet explorer). Do not put `AGENT_WALLET_MASTER_KEY` in this config. Wallets-on still uses the source launcher in section 3.
+Optional env (defaults are fine for mainnet): `PULSECHAIN_RPC_URLS`, `PULSECHAIN_RPC_URL`, `PULSECHAIN_NETWORK`, `PULSECHAIN_EXPLORER_API` (BlockScout API; mainnet default `https://api.scan.pulsechain.com/api`; when `PULSECHAIN_NETWORK=testnet` and this is unset, the server uses the v4 testnet explorer). Ethereum research is optional and off unless a tool call sets `chain` to `ethereum`: `ETHEREUM_RPC_URLS`, `ETHEREUM_RPC_URL`, `ETHEREUM_EXPLORER_API` (default `https://eth.blockscout.com/api`, no key), and secret `ETHEREUM_EXPLORER_API_KEY` only when that explorer host requires one. Those reads do not sign and do not change PulseChain defaults. Do not put `AGENT_WALLET_MASTER_KEY` in this config. Wallets-on still uses the source launcher in section 3.
 
 `npx` runs the published package. That tarball already contains `dist/`. The git `prepare` script (which builds on `npm install` from a clone) does not run for an npm install.
 

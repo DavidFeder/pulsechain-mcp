@@ -17,6 +17,16 @@ import {
   getTransactionReceipt,
 } from "../../data/rpc.js";
 import { tokenLabelFields } from "../../constants.js";
+import { parseResearchChain } from "../../data/researchChain.js";
+import { researchChainField } from "../researchChainField.js";
+import {
+  ethGetBalance,
+  ethGetBlock,
+  ethGetTokenBalance,
+  ethGetTokenTransfers,
+  ethGetTransactionHistory,
+  ethReadContract,
+} from "./ethereumReads.js";
 import {
   batchErc20Balances,
   getErc20Metadata,
@@ -88,32 +98,51 @@ export function registerChainTools(
   registerTool(server, config, {
     name: "get_balance",
     description:
-      "Get native PLS balance for an address on PulseChain (wei + formatted).",
+      "Get native PLS balance for an address on PulseChain (wei + formatted). " +
+      "Optional chain=ethereum reads native ETH on Ethereum mainnet (research-only, no signing).",
     category: "chain",
     inputSchema: {
       address: addressSchema,
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(await opGetBalance(cfg, args.address as string)),
+    handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethGetBalance(cfg, args.address as string));
+      }
+      return ok(await opGetBalance(cfg, args.address as string));
+    },
   });
 
   registerTool(server, config, {
     name: "get_token_balance",
     description:
-      "Get a single ERC-20 token balance plus on-chain metadata (name, symbol, decimals).",
+      "Get a single ERC-20 token balance plus on-chain metadata (name, symbol, decimals). " +
+      "Optional chain=ethereum reads that token on Ethereum mainnet (research-only). " +
+      "PulseChain symbol rules stay in effect unless chain is ethereum.",
     category: "chain",
     inputSchema: {
       address: addressSchema.describe("Owner wallet address"),
       token: tokenRefSchema,
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(
+    handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethGetTokenBalance(
+            cfg,
+            args.address as string,
+            args.token as string,
+          ),
+        );
+      }
+      return ok(
         await opGetTokenBalance(
           cfg,
           args.address as string,
           args.token as string,
         ),
-      ),
+      );
+    },
   });
 
   registerTool(server, config, {
@@ -163,29 +192,45 @@ export function registerChainTools(
     name: "get_transaction_history",
     description:
       "Recent native transactions for an address via BlockScout explorer API. " +
-      "For ERC-20 token transfers use get_token_transfers (not this tool).",
+      "For ERC-20 token transfers use get_token_transfers (not this tool). " +
+      "Optional chain=ethereum uses ETHEREUM_EXPLORER_API (research-only, no signing).",
     category: "chain",
     inputSchema: {
       address: addressSchema,
       page: z.number().int().min(1).optional().default(1),
       offset: z.number().int().min(1).max(100).optional().default(20),
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(
+    handler: async (args, cfg) => {
+      const page = (args.page as number) ?? 1;
+      const offset = (args.offset as number) ?? 20;
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethGetTransactionHistory(
+            cfg,
+            args.address as string,
+            page,
+            offset,
+          ),
+        );
+      }
+      return ok(
         await opGetTransactionHistory(
           cfg,
           args.address as string,
-          (args.page as number) ?? 1,
-          (args.offset as number) ?? 20,
+          page,
+          offset,
         ),
-      ),
+      );
+    },
   });
 
   registerTool(server, config, {
     name: "get_token_transfers",
     description:
       "Recent ERC-20 token transfers for an address via BlockScout explorer tokentx. " +
-      "Optional contractAddress filters to one token. Native txs: get_transaction_history.",
+      "Optional contractAddress filters to one token. Native txs: get_transaction_history. " +
+      "Optional chain=ethereum uses the Ethereum explorer (research-only, no signing).",
     category: "chain",
     inputSchema: {
       address: addressSchema,
@@ -194,15 +239,27 @@ export function registerChainTools(
         .describe("Optional token contract to filter transfers"),
       page: z.number().int().min(1).optional().default(1),
       offset: z.number().int().min(1).max(100).optional().default(20),
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(
-        await opGetTokenTransfers(cfg, args.address as string, {
-          contractAddress: args.contractAddress as string | undefined,
-          page: (args.page as number) ?? 1,
-          offset: (args.offset as number) ?? 20,
-        }),
-      ),
+    handler: async (args, cfg) => {
+      const transferOptions = {
+        contractAddress: args.contractAddress as string | undefined,
+        page: (args.page as number) ?? 1,
+        offset: (args.offset as number) ?? 20,
+      };
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethGetTokenTransfers(
+            cfg,
+            args.address as string,
+            transferOptions,
+          ),
+        );
+      }
+      return ok(
+        await opGetTokenTransfers(cfg, args.address as string, transferOptions),
+      );
+    },
   });
 
   registerTool(server, config, {
@@ -241,22 +298,31 @@ export function registerChainTools(
 
   registerTool(server, config, {
     name: "get_block",
-    description: "Fetch a block by number (decimal string) or latest.",
+    description:
+      "Fetch a block by number (decimal string) or latest. " +
+      "Optional chain=ethereum reads Ethereum mainnet (research-only, no signing).",
     category: "chain",
     inputSchema: {
       blockNumber: z
         .string()
         .optional()
         .describe("Block number as decimal string; omit for latest"),
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(await opGetBlock(cfg, args.blockNumber as string | undefined)),
+    handler: async (args, cfg) => {
+      const blockNumber = args.blockNumber as string | undefined;
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethGetBlock(cfg, blockNumber));
+      }
+      return ok(await opGetBlock(cfg, blockNumber));
+    },
   });
 
   registerTool(server, config, {
     name: "read_contract",
     description:
-      "Read a contract via viem readContract (eth_call). Provide ABI (JSON or human-readable fragment), function name, and args.",
+      "Read a contract via viem readContract (eth_call). Provide ABI (JSON or human-readable fragment), function name, and args. " +
+      "Optional chain=ethereum runs the eth_call on Ethereum mainnet (research-only, no signing).",
     category: "chain",
     inputSchema: {
       address: addressSchema.describe("Contract address"),
@@ -274,17 +340,21 @@ export function registerChainTools(
         .string()
         .optional()
         .describe("Optional block number (decimal string)"),
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(
-        await opReadContract(cfg, {
-          address: args.address as string,
-          abi: args.abi,
-          functionName: args.functionName as string,
-          args: args.args,
-          blockNumber: args.blockNumber as string | undefined,
-        }),
-      ),
+    handler: async (args, cfg) => {
+      const params = {
+        address: args.address as string,
+        abi: args.abi,
+        functionName: args.functionName as string,
+        args: args.args,
+        blockNumber: args.blockNumber as string | undefined,
+      };
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethReadContract(cfg, params));
+      }
+      return ok(await opReadContract(cfg, params));
+    },
   });
 
   registerTool(server, config, {
