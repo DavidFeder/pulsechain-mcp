@@ -50,8 +50,8 @@ export interface SafetySignals {
   verified: boolean;
   /** Ownable owner() is zero / renounced, or no owner interface */
   ownershipRenounced: boolean | null;
-  /** Total liquidity USD across pairs */
-  liquidityUsd: number;
+  /** Total liquidity USD across pairs. Null skips the liquidity factor. */
+  liquidityUsd: number | null;
   /** Top-holder share of supply (0-1), if known */
   topHolderShare: number | null;
   /** Top-10 holder share of supply (0-1), if known */
@@ -112,20 +112,22 @@ export function computeSafetyScore(signals: SafetySignals): {
     );
   }
 
-  // Liquidity
+  // Liquidity. Null means this chain has no pool read, so the factor is omitted.
   const liq = signals.liquidityUsd;
-  let liqScore = 10;
-  if (liq >= 500_000) liqScore = 100;
-  else if (liq >= 100_000) liqScore = 85;
-  else if (liq >= 25_000) liqScore = 70;
-  else if (liq >= 5_000) liqScore = 50;
-  else if (liq >= 1_000) liqScore = 30;
-  add(
-    "liquidity",
-    20,
-    liqScore,
-    `Aggregated pool liquidity ~$${liq.toFixed(0)}`,
-  );
+  if (liq !== null) {
+    let liqScore = 10;
+    if (liq >= 500_000) liqScore = 100;
+    else if (liq >= 100_000) liqScore = 85;
+    else if (liq >= 25_000) liqScore = 70;
+    else if (liq >= 5_000) liqScore = 50;
+    else if (liq >= 1_000) liqScore = 30;
+    add(
+      "liquidity",
+      20,
+      liqScore,
+      `Aggregated pool liquidity ~$${liq.toFixed(0)}`,
+    );
+  }
 
   // Holder concentration
   if (signals.topHolderShare !== null) {

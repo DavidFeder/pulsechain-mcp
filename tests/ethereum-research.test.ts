@@ -48,7 +48,8 @@ import {
   ethereumExplorerRead,
 } from "../src/tools/chain/ethereumReads.js";
 import { getTokenOverviewSoft } from "../src/data/explorer.js";
-import { ethCheckAddressRisk } from "../src/tools/analytics/ethereumSurface.js";
+import { ethCheckAddressRisk, ethHolderLeagues, ethTokenSafety } from "../src/tools/analytics/ethereumSurface.js";
+import { computeSafetyScore } from "../src/tools/analytics/helpers.js";
 import { getHexGlobalState } from "../src/data/hexStake.js";
 import { getVerifiedEthereumClient } from "../src/data/rpc.js";
 import { ConfigError, ExplorerError } from "../src/utils/errors.js";
@@ -512,6 +513,8 @@ describe("tool list and schemas", () => {
       "get_deployer_reputation",
       "get_funding_tree",
       "get_holder_rank",
+      "get_token_safety",
+      "get_holder_leagues",
     ]) {
       expect(plain.names).toContain(name);
       expect(Object.keys(plain.schemas.get(name)?.shape ?? {})).toContain(
@@ -657,6 +660,128 @@ describe("Ethereum log bounds and failure text", () => {
     await expect(
       ethMulticall(testAppConfig(), Array.from({ length: 21 }, () => call)),
     ).rejects.toThrow(/at most 20/);
+  });
+});
+
+describe("Ethereum holder leagues and token safety stay research-only", () => {
+  it("omits liquidity when the safety score has no pool read", () => {
+    const scored = computeSafetyScore({
+      verified: true,
+      ownershipRenounced: true,
+      liquidityUsd: null,
+      topHolderShare: null,
+      top10Share: null,
+      ageDays: null,
+      honeypotFlags: [],
+      suspiciousAbi: [],
+    });
+    expect(scored.factors.liquidity).toBeUndefined();
+    const withLiquidity = computeSafetyScore({
+      verified: true,
+      ownershipRenounced: true,
+      liquidityUsd: 0,
+      topHolderShare: null,
+      top10Share: null,
+      ageDays: null,
+      honeypotFlags: [],
+      suspiciousAbi: [],
+    });
+    expect(withLiquidity.factors.liquidity?.detail).toMatch(/\$0/);
+  });
+
+  it("rejects PulseChain-only league symbols and prices Ethereum holders from public data", async () => {
+    await expect(ethHolderLeagues(loadConfig({}), { symbol: "PLS" })).rejects.toThrow(
+      /PulseChain/,
+    );
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("dexscreener.com")) {
+        return new Response(
+          JSON.stringify([
+            {
+              chainId: "ethereum",
+              dexId: "uniswap",
+              url: "https://dexscreener.com/ethereum/pair",
+              pairAddress: OWNER,
+              baseToken: { address: HEX, name: "HEX", symbol: "HEX" },
+              quoteToken: { address: OWNER, name: "USD", symbol: "USD" },
+              priceUsd: "0.004",
+              liquidity: { usd: 250000 },
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/holders")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                address: { hash: OWNER, is_contract: false },
+                value: "1",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ symbol: "HEX", decimals: "8", holders: "3", name: "HEX" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    const row = await ethHolderLeagues(loadConfig({}), { symbol: "HEX" });
+    expect(row.chainId).toBe(1);
+    expect(row.price_usd).toBe(0.004);
+    expect(row.tiers.length).toBeGreaterThan(0);
+    expect(row.signing).toBe(false);
+    expect(row.top_holders[0]?.tier).toBe("turtle");
+    expect(JSON.stringify(row.same_address_comparison)).toMatch(/eHEX|bridged/);
+  });
+
+  it("scores an Ethereum token without treating missing PulseX liquidity as zero", async () => {
+    setMultiRpcFetch(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method?: string };
+      if (body.method === "eth_chainId") return jsonRpc("0x1");
+      return jsonRpc(`0x${"0".repeat(63)}1`);
+    }, "ethereum");
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/holders")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                address: { hash: OWNER, is_contract: false },
+                value: "10",
+                token: { total_supply: "100" },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("getsourcecode") || url.includes("module=contract")) {
+        return new Response(
+          JSON.stringify({
+            status: "1",
+            message: "OK",
+            result: [{ SourceCode: "contract Hex {}", ABI: "[]", ContractName: "HEX" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ status: "0", message: "not found", result: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const row = await ethTokenSafety(loadConfig({}), HEX);
+    expect(row.chainId).toBe(1);
+    expect(row.liquidity_usd).toBeNull();
+    expect(row.factors.liquidity).toBeUndefined();
+    expect(row.signing).toBe(false);
+    expect(row.limitations.join(" ")).toMatch(/omitted/);
   });
 });
 

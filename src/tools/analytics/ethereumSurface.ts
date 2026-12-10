@@ -3,7 +3,7 @@
  * PulseChain handlers do not call this module. Nothing here signs.
  */
 
-import { formatEther } from "viem";
+import { formatEther, getAddress, isAddressEqual, type Address, type Hex, type PublicClient } from "viem";
 import { ethereumReadTargets } from "../../config.js";
 import { ETHEREUM_CHAIN_ID, ETHEREUM_NATIVE_DECIMALS, ETHEREUM_NATIVE_SYMBOL } from "../../constants.js";
 import {
@@ -11,6 +11,7 @@ import {
   getAccountTokenList,
   getAccountTokenTransfers,
   getAccountTxList,
+  getContractAbi,
   getContractCreation,
   getContractSourceCode,
   getTokenHolders,
@@ -28,9 +29,22 @@ import {
   ethereumPairByAddress,
   ethereumPortfolioDefaults,
   ethereumSameAddressFields,
+  resolveEthereumToken,
 } from "../../data/researchChain.js";
+import { getDexScreenerTokens } from "../../data/dexscreener.js";
+import { getVerifiedEthereumClient } from "../../data/rpc.js";
 import type { AppConfig } from "../../types.js";
+import { AppError } from "../../utils/errors.js";
 import { assertAddress } from "../../utils/safety.js";
+import {
+  GET_OWNER_ABI,
+  OWNER_ABI,
+  ZERO_ADDRESS,
+  bucketHoldersByLeague,
+  computeSafetyScore,
+  scanSuspiciousPatterns,
+  tierForUsd,
+} from "./helpers.js";
 import { ethereumExplorerRead, ethGetBalance, ethGetPortfolio } from "../chain/ethereumReads.js";
 import {
   buildFundingNodes,
@@ -559,4 +573,296 @@ async function ethNativeOnly(config: AppConfig, address: string) {
     balanceFormatted: balance.balanceEth,
     address,
   };
+}
+
+const PULSECHAIN_ONLY_LEAGUE_SYMBOLS = new Set(["PLS", "WPLS", "PLSX", "INC"]);
+
+export async function ethHolderLeagues(
+  config: AppConfig,
+  input: { symbol?: string; address?: string },
+) {
+  const symbol = input.symbol?.trim().toUpperCase();
+  let tokenAddress: Address;
+  let resolvedSymbol: string | null;
+  if (symbol && PULSECHAIN_ONLY_LEAGUE_SYMBOLS.has(symbol)) {
+    throw new AppError(
+      `${symbol} is a PulseChain token. Omit chain, or pass DAI, HEX, USDC, USDT, or an Ethereum token address such as WETH or WBTC.`,
+      "VALIDATION_ERROR",
+    );
+  }
+  if (symbol) {
+    const resolved = resolveEthereumToken(symbol);
+    tokenAddress = resolved.address;
+    resolvedSymbol = resolved.symbol ?? symbol;
+  } else if (input.address) {
+    const resolved = resolveEthereumToken(input.address);
+    tokenAddress = resolved.address;
+    resolvedSymbol = resolved.symbol ?? null;
+  } else {
+    throw new AppError(
+      "Provide DAI, HEX, USDC, or USDT, or an Ethereum token address.",
+      "VALIDATION_ERROR",
+    );
+  }
+
+  const read = ethereumExplorerRead(config);
+  const [holdersRes, v2Meta, dex] = await Promise.all([
+    getTokenHolders(config, tokenAddress, { limit: 50, ...read }),
+    getTokenInfoV2(config, tokenAddress, read).catch(() => null),
+    getDexScreenerTokens(config, [tokenAddress], { chainId: "ethereum" }),
+  ]);
+  const priceUsd = dex.ok ? bestEthereumPriceUsd(dex.data.pairs) : null;
+  const decimals = Number(v2Meta?.decimals ?? 18);
+  const items = holdersRes.items ?? [];
+  const holders = items.map((h) => {
+    const raw = Number(h.value);
+    const balance =
+      Number.isFinite(raw) && decimals >= 0 && decimals < 36 ? raw / 10 ** decimals : raw;
+    const balanceUsd =
+      priceUsd !== null && Number.isFinite(balance) ? balance * priceUsd : null;
+    return {
+      address: h.address.hash,
+      is_contract: Boolean(h.address.is_contract),
+      balance_raw: h.value,
+      balance,
+      balance_usd: balanceUsd,
+      tier: balanceUsd === null ? null : tierForUsd(balanceUsd),
+    };
+  });
+  const priced = holders.filter(
+    (h): h is typeof h & { balance_usd: number } => h.balance_usd !== null,
+  );
+  return {
+    ...ethereumSameAddressFields(tokenAddress),
+    symbol: resolvedSymbol ?? v2Meta?.symbol ?? null,
+    address: tokenAddress.toLowerCase(),
+    price_usd: priceUsd,
+    price_source: priceUsd === null ? null : "dexscreener",
+    total_holders_reported: v2Meta?.holders ? Number(v2Meta.holders) : null,
+    sample_size: holders.length,
+    tiers:
+      priceUsd === null
+        ? []
+        : bucketHoldersByLeague(priced.map((h) => ({ balanceUsd: h.balance_usd }))),
+    top_holders: holders.slice(0, 20),
+    tier_thresholds_usd: {
+      poseidon: 1_000_000,
+      whale: 100_000,
+      shark: 10_000,
+      dolphin: 1_000,
+      squid: 100,
+      turtle: 0,
+    },
+    limitations: [
+      "Based on the public Ethereum explorer top-holders sample (not the full holder set).",
+      priceUsd === null
+        ? "No public DexScreener USD price was found, so league tiers are omitted rather than invented."
+        : "USD values use the deepest public DexScreener Ethereum pair. They can diverge from other venues.",
+      "PulseChain symbols PLS, WPLS, PLSX, and INC are not Ethereum assets.",
+      ETHEREUM_RESEARCH_NOTE,
+    ],
+    method:
+      priceUsd === null
+        ? "Ethereum explorer holders; no USD price"
+        : "Ethereum explorer holders + public DexScreener price",
+    confidence: holders.length > 0 && priceUsd !== null && priceUsd > 0 ? "medium" : "low",
+    source: "public Ethereum explorer + DexScreener",
+    identity_note: IDENTITY,
+  };
+}
+
+function bestEthereumPriceUsd(
+  pairs: Array<{ priceUsd?: string | null; liquidity?: { usd?: number | null } | null }>,
+): number | null {
+  let bestLiquidity = -1;
+  let price: number | null = null;
+  for (const pair of pairs) {
+    const px = Number(pair.priceUsd);
+    const liquidity = pair.liquidity?.usd ?? 0;
+    if (!Number.isFinite(px) || px <= 0) continue;
+    if (liquidity >= bestLiquidity) {
+      bestLiquidity = liquidity;
+      price = px;
+    }
+  }
+  return price;
+}
+
+export async function ethTokenSafety(config: AppConfig, address: Address) {
+  const read = ethereumExplorerRead(config);
+  const [sourceCode, abiRaw, holdersRes, v2Meta] = await Promise.all([
+    getContractSourceCode(config, address, read).catch(() => []),
+    getContractAbi(config, address, read).catch(() => ""),
+    getTokenHolders(config, address, { limit: 50, ...read }).catch(() => ({
+      items: [] as Awaited<ReturnType<typeof getTokenHolders>>["items"],
+    })),
+    getTokenInfoV2(config, address, read).catch(() => null),
+  ]);
+  const sourceEntry = sourceCode[0];
+  const sourceText = sourceEntry?.SourceCode ?? "";
+  const abiText = typeof abiRaw === "string" ? abiRaw : (sourceEntry?.ABI ?? "");
+  const verified =
+    Boolean(sourceText && sourceText !== "0" && sourceText.length > 2) ||
+    (Boolean(abiText) &&
+      abiText !== "Contract source code not verified" &&
+      !abiText.includes("not verified"));
+  const suspiciousAbi = scanSuspiciousPatterns(`${sourceText}\n${abiText}`);
+  const supply = Number(holdersRes.items[0]?.token?.total_supply ?? v2Meta?.total_supply ?? 0);
+  let topHolderShare: number | null = null;
+  let top10Share: number | null = null;
+  const items = holdersRes.items ?? [];
+  if (supply > 0 && items.length > 0) {
+    const balances = items.map((h) => Number(h.value));
+    topHolderShare = balances[0]! / supply;
+    top10Share = balances.slice(0, 10).reduce((a, b) => a + b, 0) / supply;
+  }
+  const honeypotFlags: string[] = [];
+  if (topHolderShare !== null && topHolderShare > 0.8) {
+    honeypotFlags.push("extreme_holder_concentration");
+  }
+  const ownerInfo = await readEthereumOwner(config, address);
+  const sellSimulation = await simulateEthereumTransfer(
+    config,
+    address,
+    items[0]?.address?.hash,
+    supply > 0,
+  );
+  if (sellSimulation.success === false) {
+    honeypotFlags.push(
+      sellSimulation.detail.includes("ABI false")
+        ? "transfer_simulation_false"
+        : "transfer_simulation_revert",
+    );
+  }
+  const { score, grade, factors } = computeSafetyScore({
+    verified,
+    ownershipRenounced: ownerInfo.renounced,
+    liquidityUsd: null,
+    topHolderShare,
+    top10Share,
+    ageDays: null,
+    honeypotFlags,
+    suspiciousAbi,
+  });
+  return {
+    ...ethereumSameAddressFields(address),
+    address: address.toLowerCase(),
+    symbol: v2Meta?.symbol ?? null,
+    name: v2Meta?.name ?? sourceEntry?.ContractName ?? null,
+    score,
+    grade,
+    is_honeypot_heuristic: honeypotFlags.length >= 2 || sellSimulation.success === false,
+    ownership_renounced: ownerInfo.renounced,
+    owner: ownerInfo.owner,
+    verified,
+    buy_tax: null,
+    sell_tax: null,
+    tax_note:
+      "Buy/sell tax percentages require a fee-simulation contract. They are not available from public Ethereum reads alone.",
+    liquidity_usd: null,
+    pair_count: null,
+    top_holder_share: topHolderShare,
+    top10_holder_share: top10Share,
+    age_days: null,
+    suspicious_abi: suspiciousAbi,
+    honeypot_flags: honeypotFlags,
+    sell_simulation: sellSimulation,
+    factors,
+    limitations: [
+      "Heuristic score only. This is not a security audit.",
+      "PulseX liquidity and token age are not read on Ethereum. Those factors are omitted rather than scored as zero.",
+      "Cannot detect every honeypot, hidden mint, or malicious proxy.",
+      "Holder data is the public explorer top-holders page.",
+      ETHEREUM_RESEARCH_NOTE,
+    ],
+    method: "ethereum explorer + public RPC heuristic",
+    identity_note: IDENTITY,
+  };
+}
+
+async function readEthereumOwner(config: AppConfig, address: Address) {
+  let client: PublicClient;
+  try {
+    client = await getVerifiedEthereumClient(config);
+  } catch {
+    return { owner: null as string | null, renounced: null as boolean | null };
+  }
+  for (const abi of [OWNER_ABI, GET_OWNER_ABI]) {
+    try {
+      const owner = await client.readContract({
+        address,
+        abi,
+        functionName: abi === OWNER_ABI ? "owner" : "getOwner",
+      });
+      const normalized = getAddress(String(owner));
+      return {
+        owner: normalized,
+        renounced: isAddressEqual(normalized, getAddress(ZERO_ADDRESS)),
+      };
+    } catch {
+      continue;
+    }
+  }
+  return { owner: null, renounced: null };
+}
+
+async function simulateEthereumTransfer(
+  config: AppConfig,
+  token: Address,
+  holder: string | undefined,
+  hasSupply: boolean,
+) {
+  if (!holder || !hasSupply) {
+    return { attempted: false, success: null as boolean | null, detail: "skipped" };
+  }
+  let client: PublicClient;
+  try {
+    client = await getVerifiedEthereumClient(config);
+  } catch {
+    return {
+      attempted: false,
+      success: null,
+      detail: "skipped because the Ethereum RPC did not answer",
+    };
+  }
+  try {
+    const data = encodeTransferCalldata(
+      "0x000000000000000000000000000000000000dEaD",
+      1n,
+    );
+    const ret = await client.call({
+      account: getAddress(holder),
+      to: token,
+      data,
+    });
+    const dataHex = (typeof ret === "string" ? ret : ret?.data) as Hex | undefined;
+    const succeeded = erc20CallIndicatesSuccess(dataHex);
+    return {
+      attempted: true,
+      success: succeeded,
+      detail: succeeded
+        ? "staticcall transfer(1) from top holder to dead did not revert"
+        : "staticcall transfer(1) returned ABI false (token rejected the transfer without reverting)",
+    };
+  } catch (err) {
+    return {
+      attempted: true,
+      success: false,
+      detail: `transfer simulation reverted: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+function encodeTransferCalldata(to: string, amount: bigint): Hex {
+  const selector = "a9059cbb";
+  const toClean = to.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+  const amt = amount.toString(16).padStart(64, "0");
+  return `0x${selector}${toClean}${amt}`;
+}
+
+function erc20CallIndicatesSuccess(data: Hex | undefined): boolean {
+  if (data === undefined || data === "0x") return true;
+  const stripped = data.replace(/^0x/i, "");
+  if (stripped.length === 64) return !/^0+$/.test(stripped);
+  return stripped.length > 0 && !/^0+$/.test(stripped);
 }

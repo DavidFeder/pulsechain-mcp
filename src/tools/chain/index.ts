@@ -630,12 +630,23 @@ export function registerChainTools(
       "Returns the Ethereum and PulseChain token and PLS mediator addresses, whether implementation() " +
       "shows an upgradeable proxy, the mediator on the other side, and curated bridged-versus-state-fork " +
       "pairs (e* vs the same-address copy, including the pHEX exception), and public AMB views " +
-      "(required confirmations, max gas per tx, required signatures) on each mediator's bridge contract. " +
+      "(required confirmations, max gas per tx, required signatures, gas price) plus the mediator " +
+      "request gas limit and fee-manager address. Optional messageId is a public view of whether " +
+      "that id is stored, failed, or not stored. It is not relayed. " +
       "Does not relay, sign, or send a bridge transaction. PulseChain mediators use the PulseChain RPC. " +
       "Ethereum mediator live fields need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
     category: "chain",
-    inputSchema: {},
-    handler: async (_args, cfg) => ok(await omnibridgeInfo(cfg)),
+    inputSchema: {
+      messageId: z
+        .string()
+        .regex(/^0x[a-fA-F0-9]{64}$/)
+        .optional()
+        .describe(
+          "Optional 32-byte AMB message id. View of stored or failed state only. Not relayed.",
+        ),
+    },
+    handler: async (args, cfg) =>
+      ok(await omnibridgeInfo(cfg, args.messageId as string | undefined)),
   });
 
   registerTool(server, config, {
@@ -647,7 +658,7 @@ export function registerChainTools(
       "the label bridged via OmniBridge, and identity notes that separate the bridged token from the " +
       "same-address state-fork copy (pHEX remains the preferred HEX). Optional amount is a base-unit view " +
       "of withinLimit and withinExecutionLimit. It also reports decimal shift, spent and executed totals, " +
-      "and the mediator day. Does not relay or sign. Works with PulseChain RPC alone.",
+      "the mediator day, and remaining daily and execution headroom. Does not relay or sign. Works with PulseChain RPC alone.",
     category: "chain",
     inputSchema: {
       address: addressSchema.describe(

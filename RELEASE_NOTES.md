@@ -1,3 +1,11 @@
+# Release notes — pulsechain-mcp 1.2.3
+
+## What shipped (1.2.3)
+
+- `chain=ethereum` on `get_token_safety` and `get_holder_leagues`. Safety omits PulseX liquidity and token age instead of scoring them as zero. Holder leagues use the public Ethereum explorer and a public DexScreener price, and omit USD tiers when that price is missing. PLS, WPLS, PLSX, and INC stay PulseChain-only. Omit `chain` and the PulseChain call is the same as 1.2.2.
+- `omnibridge_info` adds the mediator request gas limit, the fee-manager address, AMB gas price, and an optional `messageId` view (stored, failed, or not stored). `bridged_token_lookup` adds remaining daily and execution headroom. No relay, signing, or transaction construction. pHEX and the bridged e* versus same-address state-fork distinction are unchanged.
+- No new tool names. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.2
 
 ## What shipped (1.2.2)

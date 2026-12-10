@@ -49,6 +49,7 @@ import {
 } from "../../data/researchChain.js";
 import { researchChainField } from "../researchChainField.js";
 import { ethGetTokenInfo } from "../chain/ethereumReads.js";
+import { ethHolderLeagues, ethTokenSafety } from "./ethereumSurface.js";
 import { ok } from "../../utils/result.js";
 import { assertAddress } from "../../utils/safety.js";
 import { registerTool } from "../define.js";
@@ -691,14 +692,21 @@ export function registerFreeTierAnalyticsTools(
       "HEURISTIC token safety score (0–100, grade A–F) from public signals: " +
       "contract verification, ownership renounce (owner()), liquidity, holder " +
       "concentration, age, suspicious ABI patterns. NOT a full audit or " +
-      "guaranteed honeypot detector. Limitations clearly labeled in result.",
+      "guaranteed honeypot detector. Limitations clearly labeled in result. " +
+      "Optional chain=ethereum uses the public Ethereum explorer and RPC. " +
+      "That path omits PulseX liquidity and age instead of scoring them as zero. " +
+      "Omit chain for the PulseChain score.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
       const address = assertAddress(args.address as string);
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethTokenSafety(cfg, address));
+      }
       const version = asVersion(args.version);
 
       const [tokenRes, pairs, sourceCode, abiRaw, holdersRes, dayRes, ownerInfo] =
@@ -1130,19 +1138,32 @@ export function registerFreeTierAnalyticsTools(
     description:
       "Holder distribution buckets (poseidon/whale/shark/dolphin/squid/turtle) " +
       "for a core token or any address, using BlockScout top holders + PulseX " +
-      "price. USD tiers are approximate community-style leagues.",
+      "price. USD tiers are approximate community-style leagues. " +
+      "Optional chain=ethereum uses the public Ethereum explorer and a public " +
+      "DexScreener price. DAI, HEX, USDC, and USDT resolve as symbols. WETH and " +
+      "WBTC are passed as addresses. PLS, WPLS, PLSX, and INC stay PulseChain-only. " +
+      "If no Ethereum price is found, tiers are omitted. Omit chain for the PulseChain leagues.",
     category: "analytics",
     inputSchema: {
       symbol: z
         .enum(["PLS", "WPLS", "PLSX", "HEX", "INC", "DAI", "USDC", "USDT"])
         .optional()
-        .describe("Core token symbol (preferred)"),
+        .describe("Core token symbol (preferred). On Ethereum, PLS/WPLS/PLSX/INC are rejected."),
       address: addressSchema
         .optional()
         .describe("Token address if not using symbol"),
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethHolderLeagues(cfg, {
+            symbol: args.symbol as string | undefined,
+            address: args.address as string | undefined,
+          }),
+        );
+      }
       const version = asVersion(args.version);
       let tokenAddress: string | undefined;
       let symbol = (args.symbol as string | undefined)?.toUpperCase();
