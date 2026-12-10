@@ -24,6 +24,7 @@ import { assertAddress } from "../../utils/safety.js";
 import {
   getAccountTokenTransfers,
   getAccountTxList,
+  getContractSourceCode,
   getTokenInfo,
 } from "../../data/explorer.js";
 import {
@@ -448,6 +449,44 @@ function explorerTokenFields(value: unknown): {
   return { name, symbol, decimals };
 }
 
+function softVerificationFields(source: unknown): {
+  verified: boolean;
+  contract_name: string | null;
+  compiler_version: string | null;
+  proxy: string | null;
+  implementation: string | null;
+} {
+  const empty = {
+    verified: false,
+    contract_name: null,
+    compiler_version: null,
+    proxy: null,
+    implementation: null,
+  };
+  if (!source) return empty;
+  const row = Array.isArray(source) ? source[0] : source;
+  if (!row || typeof row !== "object") return empty;
+  const record = row as Record<string, unknown>;
+  const sourceText = record.SourceCode;
+  const verified = Boolean(sourceText && String(sourceText).length > 2);
+  return {
+    verified,
+    contract_name:
+      typeof record.ContractName === "string" && record.ContractName.trim() !== ""
+        ? record.ContractName
+        : null,
+    compiler_version:
+      typeof record.CompilerVersion === "string" && record.CompilerVersion.trim() !== ""
+        ? record.CompilerVersion
+        : null,
+    proxy: typeof record.Proxy === "string" ? record.Proxy : null,
+    implementation:
+      typeof record.Implementation === "string" && record.Implementation.trim() !== ""
+        ? record.Implementation
+        : null,
+  };
+}
+
 export async function ethGetTokenInfo(config: AppConfig, address: string) {
   const addr = assertAddress(address);
   const targets = ethereumReadTargets(config);
@@ -479,6 +518,15 @@ export async function ethGetTokenInfo(config: AppConfig, address: string) {
   } catch (err) {
     explorerError = err instanceof Error ? err.message : String(err);
   }
+
+  let verification: ReturnType<typeof softVerificationFields>;
+  try {
+    const source = await getContractSourceCode(config, addr, read);
+    verification = softVerificationFields(source);
+  } catch {
+    verification = softVerificationFields(null);
+  }
+
   const decimalsKnown = decimals !== undefined;
   const totalSupplyRaw =
     rpcSupply !== undefined ? rpcSupply.toString() : (explorerSupply ?? null);
@@ -509,11 +557,12 @@ export async function ethGetTokenInfo(config: AppConfig, address: string) {
         : null,
     total_supply_source:
       rpcSupply !== undefined ? "rpc" : explorerSupply !== undefined ? "explorer" : null,
+    ...verification,
     chainId: ETHEREUM_CHAIN_ID,
     source: rpcError ? "ethereum_explorer" : "ethereum_rpc",
     pulsechain_subgraph: false,
     partial: Boolean(rpcError || explorerError),
-    note: ETHEREUM_RESEARCH_NOTE,
+    note: `${ETHEREUM_RESEARCH_NOTE} verified is a soft explorer source-code hint; SourceCode and ABI bodies are not returned.`,
     explorer: explorerTokenUrl(targets.explorerApi, addr),
     ...(rpcError ? { rpc_error: rpcError } : {}),
     ...(explorerError ? { explorer_error: explorerError } : {}),

@@ -1194,13 +1194,17 @@ describe("ethereum WETH rankings", () => {
     expect(body.error).toMatch(/quotes/);
   });
 
-  it("quotes=extended adds WBTC and still dedupes pair addresses", async () => {
+  it("quotes=extended adds WBTC and stETH and still dedupes pair addresses", async () => {
     const { ETHEREUM_USDC_ADDRESS } = await import("../src/data/researchChain.js");
     const { FORK_WETH_ADDRESS, PWBTC_ADDRESS } = await import("../src/constants.js");
+    const { ETHEREUM_STETH_ADDRESS } = await import(
+      "../src/tools/analytics/ethereumRankings.js"
+    );
     const { resetDexScreenerSpacing } = await import("../src/data/dexscreener.js");
     resetDexScreenerSpacing();
     const shared = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const wbtcPair = "0xcccccccccccccccccccccccccccccccccccccccc";
+    const stethPair = "0xdddddddddddddddddddddddddddddddddddddddd";
     const altToken = "0x9999999999999999999999999999999999999999";
     const row = (
       pairAddress: string,
@@ -1225,6 +1229,19 @@ describe("ethereum WETH rankings", () => {
         name: "Wrapped Ether",
       };
       const wbtc = { address: PWBTC_ADDRESS, symbol: "WBTC", name: "Wrapped BTC" };
+      const steth = {
+        address: ETHEREUM_STETH_ADDRESS,
+        symbol: "stETH",
+        name: "Lido Staked ETH",
+      };
+      if (text.includes(ETHEREUM_STETH_ADDRESS.toLowerCase())) {
+        return new Response(
+          JSON.stringify([
+            row(stethPair, { address: altToken, symbol: "ALT", name: "Alt" }, steth),
+          ]),
+          { status: 200 },
+        );
+      }
       if (text.includes(PWBTC_ADDRESS.toLowerCase())) {
         return new Response(
           JSON.stringify([
@@ -1253,11 +1270,13 @@ describe("ethereum WETH rankings", () => {
     expect(ranked.universe).toBe("extended");
     expect(ranked.partial).toBe(false);
     expect(ranked.anchors).toContain(PWBTC_ADDRESS);
+    expect(ranked.anchors).toContain(ETHEREUM_STETH_ADDRESS);
     expect(ranked.anchors).toContain(ETHEREUM_USDC_ADDRESS);
     expect(ranked.pairs.map((pair) => pair.pair_address).sort()).toEqual(
-      [shared, wbtcPair].sort(),
+      [shared, wbtcPair, stethPair].sort(),
     );
     expect(ranked.note).toMatch(/WBTC/);
+    expect(ranked.note).toMatch(/stETH/);
     expect(ranked.note).toMatch(/not bridged e\* tokens/);
     expect(ranked.signing).toBe(false);
   });
@@ -1284,6 +1303,8 @@ describe("ethereum WETH rankings", () => {
       priceChange: { h24: 4.5 },
       volume: { h24: 80, h6: 20, h1: 3 },
       liquidity: { usd: 1000 },
+      marketCap: 5_000_000,
+      fdv: 6_000_000,
       txns: { h24: { buys: 2, sells: 1 }, h1: { buys: 1 } },
       pairCreatedAt: createdSeconds,
     };
@@ -1301,6 +1322,8 @@ describe("ethereum WETH rankings", () => {
     expect(row?.price_change_h24).toBe(4.5);
     expect(row?.txns_h1).toEqual({ buys: 1, sells: null });
     expect(row).not.toHaveProperty("txns_h6");
+    expect(row?.market_cap).toBe(5_000_000);
+    expect(row?.fdv).toBe(6_000_000);
     expect(row?.pair_created_at).toBe(createdSeconds * 1000);
     expect(row?.age_days).toBeGreaterThan(9);
     expect(row?.age_days).toBeLessThan(11);
@@ -1308,6 +1331,22 @@ describe("ethereum WETH rankings", () => {
     expect(tokens.tokens[0]?.best_pair_price_change_h24).toBe(4.5);
     expect(tokens.note).toMatch(/not a weighted average/);
     expect(ranked.signing).toBe(false);
+
+    const sparse = {
+      ...pair,
+      marketCap: undefined,
+      fdv: undefined,
+    };
+    const sparseFetch = vi.fn(async () => {
+      return new Response(JSON.stringify([sparse]), { status: 200 });
+    });
+    const sparseRanked = await ethereumTopPairs(
+      { httpTimeoutMs: 1000 },
+      { limit: 5 },
+      { fetchImpl: sparseFetch as unknown as typeof fetch, skipSpacing: true },
+    );
+    expect(sparseRanked.pairs[0]).not.toHaveProperty("market_cap");
+    expect(sparseRanked.pairs[0]).not.toHaveProperty("fdv");
   });
 });
 
