@@ -852,6 +852,12 @@ export interface BridgeMessageStatus {
   messageFixed: boolean | null;
   /** transactionHash(bytes32) on the AMB. Null when the word is zero or the view is absent. */
   transactionHash: Hex | null;
+  /** Public requiredSignatures() on the AMB. Not signature bytes. */
+  requiredSignatures: string | null;
+  /** signaturesCollected >= requiredSignatures. Null when either view is missing. */
+  messagesMeetThreshold: boolean | null;
+  /** numAffirmationsSigned >= requiredSignatures. Null when either view is missing. */
+  affirmationsMeetThreshold: boolean | null;
   /** Public label from the views above. It does not execute or relay. */
   outcome: "unavailable" | "failed" | "executed" | "pending" | "settled" | "not_stored";
   /** Decoded AMB header when the stored payload has one. Null when nothing is stored. */
@@ -918,6 +924,7 @@ async function readMessageStatus(
   const transactionHash = nonZeroWord(
     await tryView<Hex>(client, bridge, "transactionHash", [messageId]),
   );
+  const required = await tryView<bigint>(client, bridge, "requiredSignatures");
   const storedByteLength = hexByteLength(stored);
   const hasStored = storedByteLength !== null;
   const status =
@@ -941,6 +948,9 @@ async function readMessageStatus(
     messagesSigned: messagesSigned ?? null,
     messageFixed: messageFixed ?? null,
     transactionHash,
+    requiredSignatures: required?.toString() ?? null,
+    messagesMeetThreshold: meetsCount(signed, required),
+    affirmationsMeetThreshold: meetsCount(numAffirmationsSigned, required),
     outcome: bridgeMessageOutcome({
       status,
       executed: executedFlag,
@@ -990,6 +1000,15 @@ function parseMessageId(value: string | undefined): Hex | undefined {
 function remaining(limit: bigint | undefined, used: bigint | undefined): string | null {
   if (limit === undefined || used === undefined) return null;
   return (used > limit ? 0n : limit - used).toString();
+}
+
+/** Null when either count is missing. A missing count is not treated as zero. */
+function meetsCount(
+  count: bigint | undefined,
+  required: bigint | undefined,
+): boolean | null {
+  if (count === undefined || required === undefined) return null;
+  return count >= required;
 }
 
 export async function omnibridgeInfo(config: AppConfig, messageId?: string) {
@@ -1071,6 +1090,9 @@ function unavailableMessage(
     messagesSigned: null,
     messageFixed: null,
     transactionHash: null,
+    requiredSignatures: null,
+    messagesMeetThreshold: null,
+    affirmationsMeetThreshold: null,
     outcome: "unavailable",
     request: null,
     note,
@@ -1385,7 +1407,7 @@ const REGISTRATION_NOTE =
   "Home mediator bridgedTokenAddress and nativeTokenAddress views. nativeTokenAddress does not replace the resolved address. It is the reverse view of the PulseChain token and is not the state-fork copy. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception.";
 
 const ETHEREUM_MEDIATOR_LIMITS_NOTE =
-  "Public views on the Ethereum token mediator. bridgedTokenAddress here is not the PulseChain e* token and is not used as the counterpart. tokenRequestGasLimit is requestGasLimit(token), separate from the no-arg requestGasLimit, and is not a transaction. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception. This is not a relay.";
+  "Public views on the Ethereum token mediator. bridgedTokenAddress here is not the PulseChain e* token and is not used as the counterpart. tokenRequestGasLimit is requestGasLimit(token), separate from the no-arg requestGasLimit, and is not a transaction. Day totals use the 1-arg view, or the 2-arg view with getCurrentDay() when the 1-arg view is absent. A missing view stays null. The same-address state-fork copy is still not the bridged token. pHEX remains the preferred HEX exception. This is not a relay.";
 
 async function readRegistration(
   client: PublicClient,
@@ -1427,7 +1449,11 @@ async function readRegistration(
   };
 }
 
-async function readEthereumMediatorLimits(config: AppConfig, token: Address) {
+async function readEthereumMediatorLimits(
+  config: AppConfig,
+  token: Address,
+  amount?: bigint,
+) {
   if (!config.ethereumConfigured) return null;
   let ethClient: PublicClient;
   try {
@@ -1461,6 +1487,44 @@ async function readEthereumMediatorLimits(config: AppConfig, token: Address) {
   const tokenGas = await tryView<bigint>(ethClient, mediator, "requestGasLimit", [
     token,
   ]);
+  const shift = await tryView<bigint>(ethClient, mediator, "decimalShift", [token]);
+  const registered = await tryView<boolean>(
+    ethClient,
+    mediator,
+    "isTokenRegistered",
+    [token],
+  );
+  const acknowledged = await tryView<boolean>(
+    ethClient,
+    mediator,
+    "isBridgedTokenDeployAcknowledged",
+    [token],
+  );
+  let spent = await tryView<bigint>(ethClient, mediator, "totalSpentPerDay", [token]);
+  let executed = await tryView<bigint>(ethClient, mediator, "totalExecutedPerDay", [
+    token,
+  ]);
+  const day = await tryView<bigint>(ethClient, mediator, "getCurrentDay");
+  if (spent === undefined && day !== undefined) {
+    spent = await tryView<bigint>(ethClient, mediator, "totalSpentPerDay", [token, day]);
+  }
+  if (executed === undefined && day !== undefined) {
+    executed = await tryView<bigint>(ethClient, mediator, "totalExecutedPerDay", [
+      token,
+      day,
+    ]);
+  }
+  const within =
+    amount === undefined
+      ? undefined
+      : await tryView<boolean>(ethClient, mediator, "withinLimit", [token, amount]);
+  const withinExecution =
+    amount === undefined
+      ? undefined
+      : await tryView<boolean>(ethClient, mediator, "withinExecutionLimit", [
+          token,
+          amount,
+        ]);
   const bridged = nonZero(
     await tryView<Address>(ethClient, mediator, "bridgedTokenAddress", [token]),
   );
@@ -1479,6 +1543,17 @@ async function readEthereumMediatorLimits(config: AppConfig, token: Address) {
     maxPerTx: max?.toString() ?? null,
     executionMaxPerTx: executionMax?.toString() ?? null,
     maxAvailablePerTx: maxAvailable?.toString() ?? null,
+    decimalShift: shift?.toString() ?? null,
+    isTokenRegistered: registered ?? null,
+    isBridgedTokenDeployAcknowledged: acknowledged ?? null,
+    totalSpentPerDay: spent?.toString() ?? null,
+    totalExecutedPerDay: executed?.toString() ?? null,
+    currentDay: day?.toString() ?? null,
+    checkedAmount: amount?.toString() ?? null,
+    withinLimit: within ?? null,
+    withinExecutionLimit: withinExecution ?? null,
+    dailyRemaining: remaining(daily, spent),
+    executionRemaining: remaining(execution, executed),
     requestGasLimit: requestGas?.toString() ?? null,
     tokenRequestGasLimit: tokenGas?.toString() ?? null,
     bridgedTokenAddress: bridged,
@@ -1594,7 +1669,15 @@ export async function bridgedTokenLookup(
       : null;
   const ethereumMediatorLimits =
     ethereum && !ambiguous
-      ? await readEthereumMediatorLimits(config, ethereum)
+      ? await readEthereumMediatorLimits(config, ethereum, checkedAmount)
+      : null;
+  const bridgedLockedBalance =
+    pulsechain && !ambiguous && !onChainError
+      ? await readBridgedLockedBalance(client, pulsechain)
+      : null;
+  const ethereumMediatorAccounted =
+    ethereum && !ambiguous && !onChainError
+      ? await readEthereumAccountedBalance(config, ethereum)
       : null;
   const tokenForViews = ethereum && !ambiguous && !onChainError ? ethereum : null;
   const forwarding = {
@@ -1684,7 +1767,9 @@ export async function bridgedTokenLookup(
     registration,
     bridgedSupply,
     pulseMediatorBalance,
+    bridgedLockedBalance,
     ethereumMediatorBalance,
+    ethereumMediatorAccounted,
     ethereumMediatorLimits,
     forwarding,
     interest,
@@ -1705,6 +1790,28 @@ export async function bridgedTokenLookup(
           message: ETHEREUM_RPC_NOT_CONFIGURED,
         },
   };
+}
+
+async function readBridgedLockedBalance(client: PublicClient, token: Address) {
+  const balance = await tryView<bigint>(client, token, "balanceOf", [
+    HOME_TOKEN_MEDIATOR,
+  ]);
+  return {
+    mediator: HOME_TOKEN_MEDIATOR,
+    token,
+    balance: balance?.toString() ?? null,
+    note: "ERC-20 balanceOf the PulseChain home mediator on the bridged token. This is not totalSupply, not mediatorBalance, and not inflow or outflow.",
+  };
+}
+
+async function readEthereumAccountedBalance(config: AppConfig, token: Address) {
+  if (!config.ethereumConfigured) return null;
+  try {
+    const ethClient = await getVerifiedEthereumClient(config);
+    return readAccountedMediatorBalance(ethClient, ETHEREUM_TOKEN_MEDIATOR, token);
+  } catch {
+    return null;
+  }
 }
 
 async function readAccountedMediatorBalance(

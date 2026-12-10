@@ -55,7 +55,16 @@ export const ETHEREUM_MAJOR_QUOTE_ANCHORS = [
   { symbol: "DAI", address: FORK_DAI_ADDRESS },
 ] as const;
 
-export type EthereumQuoteUniverse = "weth" | "major";
+/**
+ * quotes=extended keeps the major set and adds Ethereum WBTC.
+ * On PulseChain that WBTC address is the state-fork copy, not bridged eWBTC.
+ */
+export const ETHEREUM_EXTENDED_QUOTE_ANCHORS = [
+  ...ETHEREUM_MAJOR_QUOTE_ANCHORS,
+  { symbol: "WBTC", address: PWBTC_ADDRESS },
+] as const;
+
+export type EthereumQuoteUniverse = "weth" | "major" | "extended";
 
 const WETH_ANCHORS = new Map<string, string>([
   [ETHEREUM_WETH_ANCHOR.toLowerCase(), "WETH"],
@@ -63,6 +72,10 @@ const WETH_ANCHORS = new Map<string, string>([
 
 const MAJOR_ANCHORS = new Map<string, string>(
   ETHEREUM_MAJOR_QUOTE_ANCHORS.map((row) => [row.address.toLowerCase(), row.symbol]),
+);
+
+const EXTENDED_ANCHORS = new Map<string, string>(
+  ETHEREUM_EXTENDED_QUOTE_ANCHORS.map((row) => [row.address.toLowerCase(), row.symbol]),
 );
 
 const MAJOR_PAIRS_NOTE =
@@ -88,20 +101,55 @@ const MAJOR_SCAM_NOTE =
   "LP-burn alerts are omitted on this path and are not treated as clean. minBurnUsd is accepted and ignored. " +
   "On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
 
+const EXTENDED_PAIRS_NOTE =
+  "DexScreener pools that include Ethereum WETH, USDC, USDT, DAI, or WBTC, not every Ethereum pair and not PulseX. " +
+  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
+
+const EXTENDED_TOKENS_NOTE =
+  "Tokens on the other side of a DexScreener pool with Ethereum WETH, USDC, USDT, DAI, or WBTC. " +
+  "Not a full-market ranking and not PulseX. " +
+  "On PulseChain those anchor addresses are state-fork copies, not bridged e* tokens.";
+
+const EXTENDED_HONEYPOT_METHOD = "DexScreener extended-quote pool screen";
+
+const EXTENDED_HONEYPOT_NOTE =
+  "Heuristic DexScreener screen of pools that include Ethereum WETH, USDC, USDT, DAI, or WBTC. " +
+  "Not an ABI scan and not PulseX. " +
+  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
+
+const EXTENDED_SCAM_METHOD =
+  "DexScreener extended-quote screen: young pairs with high volume/liquidity, and thin liquidity with high buy/sell activity. LP-burn alerts are omitted.";
+
+const EXTENDED_SCAM_NOTE =
+  "Heuristic DexScreener screen of pools that include Ethereum WETH, USDC, USDT, DAI, or WBTC. " +
+  "Not an ABI scan, not PulseX, and not a confirmed scam. " +
+  "LP-burn alerts are omitted on this path and are not treated as clean. minBurnUsd is accepted and ignored. " +
+  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens. WBTC here is not bridged eWBTC.";
+
 export function parseEthereumQuotes(value: unknown): EthereumQuoteUniverse {
   if (value === undefined || value === "weth") return "weth";
   if (value === "major") return "major";
-  throw new AppError('quotes must be "weth" or "major".', "VALIDATION_ERROR");
+  if (value === "extended") return "extended";
+  throw new AppError(
+    'quotes must be "weth", "major", or "extended".',
+    "VALIDATION_ERROR",
+  );
 }
 
 function anchorsFor(universe: EthereumQuoteUniverse): ReadonlyMap<string, string> {
-  return universe === "major" ? MAJOR_ANCHORS : WETH_ANCHORS;
+  if (universe === "extended") return EXTENDED_ANCHORS;
+  if (universe === "major") return MAJOR_ANCHORS;
+  return WETH_ANCHORS;
 }
 
 function anchorAddresses(universe: EthereumQuoteUniverse): string[] {
-  return universe === "major"
-    ? ETHEREUM_MAJOR_QUOTE_ANCHORS.map((row) => row.address)
-    : [ETHEREUM_WETH_ANCHOR];
+  if (universe === "extended") {
+    return ETHEREUM_EXTENDED_QUOTE_ANCHORS.map((row) => row.address);
+  }
+  if (universe === "major") {
+    return ETHEREUM_MAJOR_QUOTE_ANCHORS.map((row) => row.address);
+  }
+  return [ETHEREUM_WETH_ANCHOR];
 }
 
 type RankSort = "volume" | "liquidity" | "tx_count";
@@ -422,14 +470,16 @@ async function loadEthereumWethPairs(
   return { pairs: result.data.pairs, source_error: null, partial: false, universe: "weth" };
 }
 
-async function loadEthereumMajorPairs(
+async function loadAnchoredPairs(
   config: Pick<AppConfig, "httpTimeoutMs">,
+  anchors: readonly { symbol: string; address: string }[],
+  universe: Exclude<EthereumQuoteUniverse, "weth">,
   options: DexScreenerFetchOptions = {},
 ): Promise<LoadedQuotePairs> {
   const errors: string[] = [];
   const pairs: DexScreenerPairSummary[] = [];
   let succeeded = 0;
-  for (const anchor of ETHEREUM_MAJOR_QUOTE_ANCHORS) {
+  for (const anchor of anchors) {
     const result = await getDexScreenerTokenPairs(config, anchor.address, {
       chainId: "ethereum",
       ...options,
@@ -445,7 +495,7 @@ async function loadEthereumMajorPairs(
     pairs: dedupePairs(pairs),
     source_error: errors.length > 0 ? errors.join("; ") : null,
     partial: errors.length > 0 && succeeded > 0,
-    universe: "major",
+    universe,
   };
 }
 
@@ -455,9 +505,12 @@ export async function loadEthereumQuotePairs(
   options: DexScreenerFetchOptions = {},
 ): Promise<LoadedQuotePairs> {
   const universe = parseEthereumQuotes(quotes);
-  return universe === "major"
-    ? loadEthereumMajorPairs(config, options)
-    : loadEthereumWethPairs(config, options);
+  if (universe === "weth") return loadEthereumWethPairs(config, options);
+  const anchors =
+    universe === "major"
+      ? ETHEREUM_MAJOR_QUOTE_ANCHORS
+      : ETHEREUM_EXTENDED_QUOTE_ANCHORS;
+  return loadAnchoredPairs(config, anchors, universe, options);
 }
 
 function usablePairs(loaded: LoadedQuotePairs): boolean {
@@ -494,7 +547,12 @@ export async function ethereumTopPairs(
   const sortBy = asSort(args.sort_by);
   const limit = clampLimit(args.limit, 20, 100);
   const loaded = await loadEthereumQuotePairs(config, args.quotes, fetchOptions);
-  const note = loaded.universe === "major" ? MAJOR_PAIRS_NOTE : PAIRS_NOTE;
+  const note =
+    loaded.universe === "extended"
+      ? EXTENDED_PAIRS_NOTE
+      : loaded.universe === "major"
+        ? MAJOR_PAIRS_NOTE
+        : PAIRS_NOTE;
   return {
     ...ethereumEnvelope(loaded),
     sort_by: sortBy,
@@ -514,7 +572,12 @@ export async function ethereumTopTokens(
   const limit = clampLimit(args.limit, 20, 100);
   const loaded = await loadEthereumQuotePairs(config, args.quotes, fetchOptions);
   const anchors = anchorsFor(loaded.universe);
-  const note = loaded.universe === "major" ? MAJOR_TOKENS_NOTE : TOKENS_NOTE;
+  const note =
+    loaded.universe === "extended"
+      ? EXTENDED_TOKENS_NOTE
+      : loaded.universe === "major"
+        ? MAJOR_TOKENS_NOTE
+        : TOKENS_NOTE;
   return {
     ...ethereumEnvelope(loaded),
     sort_by: sortBy,
@@ -532,8 +595,18 @@ export async function ethereumHoneypots(
 ) {
   const limit = clampLimit(args.limit, 20, 50);
   const loaded = await loadEthereumQuotePairs(config, args.quotes, fetchOptions);
-  const major = loaded.universe === "major";
-  const method = major ? MAJOR_HONEYPOT_METHOD : HONEYPOT_METHOD;
+  const method =
+    loaded.universe === "extended"
+      ? EXTENDED_HONEYPOT_METHOD
+      : loaded.universe === "major"
+        ? MAJOR_HONEYPOT_METHOD
+        : HONEYPOT_METHOD;
+  const honeypotNote =
+    loaded.universe === "extended"
+      ? EXTENDED_HONEYPOT_NOTE
+      : loaded.universe === "major"
+        ? MAJOR_HONEYPOT_NOTE
+        : HONEYPOT_NOTE;
   const honeypots = usablePairs(loaded)
     ? screenEthereumWethHoneypots(loaded.pairs, limit, anchorsFor(loaded.universe), method)
     : [];
@@ -544,7 +617,7 @@ export async function ethereumHoneypots(
     confidence: "low" as const,
     method,
     disclaimer: HONEYPOT_DISCLAIMER,
-    note: partialNote(major ? MAJOR_HONEYPOT_NOTE : HONEYPOT_NOTE, loaded),
+    note: partialNote(honeypotNote, loaded),
     ...HEURISTIC_SCORE_HONESTY,
   };
 }
@@ -717,7 +790,18 @@ export async function ethereumScamAlerts(
   fetchOptions: DexScreenerFetchOptions = {},
 ) {
   const loaded = await loadEthereumQuotePairs(config, args.quotes, fetchOptions);
-  const major = loaded.universe === "major";
+  const method =
+    loaded.universe === "extended"
+      ? EXTENDED_SCAM_METHOD
+      : loaded.universe === "major"
+        ? MAJOR_SCAM_METHOD
+        : ETHEREUM_SCAM_METHOD;
+  const scamNote =
+    loaded.universe === "extended"
+      ? EXTENDED_SCAM_NOTE
+      : loaded.universe === "major"
+        ? MAJOR_SCAM_NOTE
+        : ETHEREUM_SCAM_NOTE;
   const alerts = usablePairs(loaded)
     ? screenEthereumWethScamAlerts(loaded.pairs, {
         maxAgeDays: args.maxAgeDays,
@@ -730,8 +814,8 @@ export async function ethereumScamAlerts(
     ...ethereumEnvelope(loaded),
     alerts,
     count: alerts.length,
-    method: major ? MAJOR_SCAM_METHOD : ETHEREUM_SCAM_METHOD,
-    note: partialNote(major ? MAJOR_SCAM_NOTE : ETHEREUM_SCAM_NOTE, loaded),
+    method,
+    note: partialNote(scamNote, loaded),
     minBurnUsdIgnored: true as const,
     lpBurnAlerts: "omitted" as const,
     ...HEURISTIC_SCORE_HONESTY,

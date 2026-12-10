@@ -798,8 +798,35 @@ type EthereumDexPair = {
   volume?: Record<string, number>;
   liquidity?: { usd?: number | null } | null;
   marketCap?: number | null;
+  pairCreatedAt?: number | null;
   txns?: Record<string, { buys?: number; sells?: number }>;
 };
+
+function finiteNonNegative(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+}
+
+/** Sum published USD liquidity and age from the oldest pair. Missing figures stay null. */
+function ethereumPoolSignals(pairs: EthereumDexPair[], nowMs: number) {
+  let liquidityUsd: number | null = null;
+  let oldest: number | null = null;
+  for (const pair of pairs) {
+    const usd = finiteNonNegative(pair.liquidity?.usd);
+    if (usd !== null) liquidityUsd = (liquidityUsd ?? 0) + usd;
+    const created = pair.pairCreatedAt;
+    if (typeof created === "number" && Number.isFinite(created) && created > 0) {
+      const createdMs = created > 1e12 ? created : created * 1000;
+      oldest = oldest === null ? createdMs : Math.min(oldest, createdMs);
+    }
+  }
+  return {
+    liquidityUsd,
+    ageDays: oldest === null ? null : Math.max(0, (nowMs - oldest) / 86_400_000),
+    pairCount: pairs.length,
+  };
+}
 
 function finiteCount(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -850,6 +877,14 @@ export async function ethTokenPrice(config: AppConfig, address: Address) {
     name: best?.baseToken?.name ?? null,
     price_usd: priceUsd,
     price_pls: null,
+    price_change_h1:
+      typeof best?.priceChange?.h1 === "number" && Number.isFinite(best.priceChange.h1)
+        ? best.priceChange.h1
+        : null,
+    price_change_h6:
+      typeof best?.priceChange?.h6 === "number" && Number.isFinite(best.priceChange.h6)
+        ? best.priceChange.h6
+        : null,
     price_change_24h: best?.priceChange?.h24 ?? null,
     volume_24h: best?.volume?.h24 ?? null,
     volume_window: best ? "trailing_24h" : null,
@@ -931,14 +966,16 @@ function bestEthereumPriceUsd(
 
 export async function ethTokenSafety(config: AppConfig, address: Address) {
   const read = ethereumExplorerRead(config);
-  const [sourceCode, abiRaw, holdersRes, v2Meta] = await Promise.all([
+  const [sourceCode, abiRaw, holdersRes, v2Meta, dex] = await Promise.all([
     getContractSourceCode(config, address, read).catch(() => []),
     getContractAbi(config, address, read).catch(() => ""),
     getTokenHolders(config, address, { limit: 50, ...read }).catch(() => ({
       items: [] as Awaited<ReturnType<typeof getTokenHolders>>["items"],
     })),
     getTokenInfoV2(config, address, read).catch(() => null),
+    ethereumDexPairs(config, address),
   ]);
+  const pools = dex.error ? null : ethereumPoolSignals(dex.pairs, Date.now());
   const sourceEntry = sourceCode[0];
   const sourceText = sourceEntry?.SourceCode ?? "";
   const abiText = typeof abiRaw === "string" ? abiRaw : (sourceEntry?.ABI ?? "");
@@ -978,10 +1015,10 @@ export async function ethTokenSafety(config: AppConfig, address: Address) {
   const { score, grade, factors } = computeSafetyScore({
     verified,
     ownershipRenounced: ownerInfo.renounced,
-    liquidityUsd: null,
+    liquidityUsd: pools?.liquidityUsd ?? null,
     topHolderShare,
     top10Share,
-    ageDays: null,
+    ageDays: pools?.ageDays ?? null,
     honeypotFlags,
     suspiciousAbi,
   });
@@ -1000,18 +1037,18 @@ export async function ethTokenSafety(config: AppConfig, address: Address) {
     sell_tax: null,
     tax_note:
       "Buy/sell tax percentages require a fee-simulation contract. They are not available from public Ethereum reads alone.",
-    liquidity_usd: null,
-    pair_count: null,
+    liquidity_usd: pools?.liquidityUsd ?? null,
+    pair_count: pools?.pairCount ?? null,
     top_holder_share: topHolderShare,
     top10_holder_share: top10Share,
-    age_days: null,
+    age_days: pools?.ageDays ?? null,
     suspicious_abi: suspiciousAbi,
     honeypot_flags: honeypotFlags,
     sell_simulation: sellSimulation,
     factors,
     limitations: [
       "Heuristic score only. This is not a security audit.",
-      "PulseX liquidity and token age are not read on Ethereum. Those factors are omitted rather than scored as zero.",
+      "PulseX reserves are not read on Ethereum. Public DexScreener USD liquidity and pair age are used when published. A missing figure is omitted rather than scored as zero.",
       "Cannot detect every honeypot, hidden mint, or malicious proxy.",
       "Holder data is the public explorer top-holders page.",
       ETHEREUM_RESEARCH_NOTE,

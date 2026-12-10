@@ -443,7 +443,7 @@ export function registerFreeTierAnalyticsTools(
       "Ranking is heuristic/directional — not settlement-grade. " +
       "Optional chain=ethereum ranks tokens on the other side of public DexScreener Ethereum WETH pools " +
       "(research-only, no signing, not a full-market or PulseX ranking). " +
-      'quotes=major also includes USDC, USDT, and DAI pools. Omit quotes for WETH only. ' +
+      'quotes=major also includes USDC, USDT, and DAI pools. quotes=extended adds WBTC. Omit quotes for WETH only. ' +
       "Omit chain for the PulseX subgraph ranking.",
     category: "analytics",
     inputSchema: {
@@ -561,7 +561,7 @@ export function registerFreeTierAnalyticsTools(
       "Ranking is heuristic/directional — not settlement-grade. " +
       "Optional chain=ethereum ranks public DexScreener pools that include Ethereum WETH " +
       "(research-only, no signing, not every Ethereum pair and not PulseX). " +
-      'quotes=major also includes USDC, USDT, and DAI. Omit quotes for WETH only. ' +
+      'quotes=major also includes USDC, USDT, and DAI. quotes=extended adds WBTC. Omit quotes for WETH only. ' +
       "Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
@@ -670,11 +670,12 @@ export function registerFreeTierAnalyticsTools(
       "PulseX factory + day data. Optional chain=ethereum reads DefiLlama " +
       "Ethereum TVL, the last 8 historical TVL points, and separate DefiLlama " +
       "sections for Ethereum DEX volume, fees, options notional, aggregator " +
-      "volume, and USD-pegged stablecoin circulation. Each section lists at most " +
-      "eight protocol rows with a finite 24h figure, and the stablecoin section " +
-      "lists USD assets with a finite Ethereum circulating figure. Those sections " +
-      "are not PulseX. Volume, pair counts, PLS price, and gainers stay empty on " +
-      "that path. Omit chain for PulseX.",
+      "volume, USD-pegged stablecoin circulation, and a capped Ethereum yields " +
+      "list. Each overview section lists at most eight protocol rows with a finite " +
+      "24h figure, the stablecoin section lists USD assets with a finite Ethereum " +
+      "circulating figure, and yields lists at most eight pools with a finite TVL " +
+      "and APY. Those sections are not PulseX. Volume, pair counts, PLS price, and " +
+      "gainers stay empty on that path. Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
       version: versionSchema,
@@ -769,7 +770,8 @@ export function registerFreeTierAnalyticsTools(
       "concentration, age, suspicious ABI patterns. NOT a full audit or " +
       "guaranteed honeypot detector. Limitations clearly labeled in result. " +
       "Optional chain=ethereum uses the public Ethereum explorer and RPC. " +
-      "That path omits PulseX liquidity and age instead of scoring them as zero. " +
+      "That path uses public DexScreener USD liquidity and pair age when they are published. " +
+      "A missing figure is omitted rather than scored as zero. PulseX reserves are not read. " +
       "Omit chain for the PulseChain score.",
     category: "analytics",
     inputSchema: {
@@ -1024,7 +1026,7 @@ export function registerFreeTierAnalyticsTools(
       "confidence and method. For screening only. " +
       "Optional chain=ethereum is a DexScreener WETH-pool heuristic " +
       "(research-only, no signing, not a confirmed honeypot, no ABI scan). " +
-      'quotes=major also screens USDC, USDT, and DAI pools. Omit quotes for WETH only. ' +
+      'quotes=major also screens USDC, USDT, and DAI pools. quotes=extended adds WBTC. Omit quotes for WETH only. ' +
       "Omit chain for the PulseX screen.",
     category: "analytics",
     inputSchema: {

@@ -917,6 +917,18 @@ describe("omnibridge research tools", () => {
     expect(withEth.ethereumMediatorLimits?.requestGasLimit).toBe("200000");
     expect(withEth.ethereumMediatorLimits?.tokenRequestGasLimit).toBe("273");
     expect(withEth.ethereumMediatorLimits?.maxAvailablePerTx).toBe("100");
+    expect(withEth.ethereumMediatorLimits?.decimalShift).toBe("0");
+    expect(withEth.ethereumMediatorLimits?.isTokenRegistered).toBe(true);
+    expect(withEth.ethereumMediatorLimits?.isBridgedTokenDeployAcknowledged).toBe(true);
+    expect(withEth.ethereumMediatorLimits?.totalSpentPerDay).toBe("10");
+    expect(withEth.ethereumMediatorLimits?.currentDay).toBe("100");
+    expect(withEth.ethereumMediatorLimits?.dailyRemaining).toBe("990");
+    expect(withEth.ethereumMediatorLimits?.withinLimit).toBeNull();
+    expect(withEth.bridgedLockedBalance?.balance).toBe("100");
+    expect(withEth.bridgedLockedBalance?.note).toMatch(/not totalSupply/);
+    expect(withEth.ethereumMediatorAccounted?.balance).toBe("55");
+    expect(withEth.ethereumMediatorAccounted?.note).toMatch(/not ERC-20 balanceOf/);
+    expect(withEth.ethereumMediatorAccounted?.note).toMatch(/not inflow/);
     const json = JSON.stringify(withEth);
     expect(json).not.toMatch(/apikey/i);
     expect(json).not.toMatch(/private key/i);
@@ -949,6 +961,12 @@ describe("omnibridge research tools", () => {
       expect(row.messageFixed).toBeNull();
       expect(row.transactionHash).toBeNull();
     }
+    expect(pulseMissing.every((row) => row.requiredSignatures === "1")).toBe(true);
+    expect(pulseMissing.every((row) => row.messagesMeetThreshold === true)).toBe(true);
+    expect(pulseMissing.every((row) => row.affirmationsMeetThreshold === null)).toBe(true);
+    expect(ethMissing.every((row) => row.requiredSignatures === null)).toBe(true);
+    expect(ethMissing.every((row) => row.messagesMeetThreshold === null)).toBe(true);
+    expect(JSON.stringify(pulseMissing)).not.toMatch(/0x[a-fA-F0-9]{130}/);
     expect(pulseMissing.every((row) => row.messageHash === MESSAGE_HASH)).toBe(true);
     expect(pulseMissing.every((row) => row.storedByteLength === 1)).toBe(true);
     expect(pulseMissing.every((row) => row.status === "stored")).toBe(true);
@@ -962,6 +980,9 @@ describe("omnibridge research tools", () => {
     expect(pulse.every((row) => row.messagesSigned === false)).toBe(true);
     expect(pulse.every((row) => row.messageFixed === true)).toBe(true);
     expect(pulse.every((row) => row.transactionHash === word("c0ffee"))).toBe(true);
+    expect(pulse.every((row) => row.requiredSignatures === "1")).toBe(true);
+    expect(pulse.every((row) => row.messagesMeetThreshold === true)).toBe(true);
+    expect(pulse.every((row) => row.affirmationsMeetThreshold === true)).toBe(true);
     expect(pulse.every((row) => row.status === "stored")).toBe(true);
     expect(pulse.every((row) => row.messageHash === MESSAGE_HASH)).toBe(true);
     expect(pulse.every((row) => row.storedByteLength === 1)).toBe(true);
