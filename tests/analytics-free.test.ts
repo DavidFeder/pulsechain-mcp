@@ -1080,3 +1080,270 @@ describe("ethereum WETH rankings", () => {
     expect(urls.some((url) => url.includes("/token-pairs/v1/ethereum/"))).toBe(true);
   });
 });
+
+describe("ethereum scam alerts", () => {
+  const cfg = { httpTimeoutMs: 5_000 };
+  const nowMs = 1_700_000_000_000;
+  const youngMs = nowMs - 2 * 86_400_000;
+  const youngSeconds = 1_700_000_000 - 2 * 86_400;
+
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  function rawPair(
+    pairAddress: string,
+    token: { address: string; symbol: string; name: string },
+    fields: Record<string, unknown> = {},
+  ) {
+    return {
+      chainId: "ethereum",
+      dexId: "uniswap",
+      url: `https://dexscreener.com/ethereum/${pairAddress}`,
+      pairAddress,
+      baseToken: token,
+      quoteToken: {
+        address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        name: "Wrapped Ether",
+        symbol: "WETH",
+      },
+      ...fields,
+    };
+  }
+
+  it("flags a young high-volume pool and skips missing liquidity, core originals, and old pairs", async () => {
+    const { HEX_ADDRESS } = await import("../src/constants.js");
+    const { normalizeDexScreenerPair } = await import("../src/data/dexscreener.js");
+    const { screenEthereumWethScamAlerts } = await import(
+      "../src/tools/analytics/ethereumRankings.js"
+    );
+    const young = rawPair(
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      {
+        address: "0x1111111111111111111111111111111111111111",
+        symbol: "YOUNG",
+        name: "Young",
+      },
+      {
+        volume: { h24: 2000 },
+        liquidity: { usd: 50 },
+        pairCreatedAt: youngMs,
+      },
+    );
+    const youngSecondsPair = rawPair(
+      "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      {
+        address: "0x2222222222222222222222222222222222222222",
+        symbol: "SECS",
+        name: "Seconds",
+      },
+      {
+        volume: { h24: 2500 },
+        liquidity: { usd: 50 },
+        pairCreatedAt: youngSeconds,
+      },
+    );
+    const missingLiquidity = rawPair(
+      "0xcccccccccccccccccccccccccccccccccccccccc",
+      {
+        address: "0x3333333333333333333333333333333333333333",
+        symbol: "NOLIQ",
+        name: "No Liquidity",
+      },
+      { volume: { h24: 2000 }, pairCreatedAt: youngMs },
+    );
+    const hex = rawPair(
+      "0xdddddddddddddddddddddddddddddddddddddddd",
+      { address: HEX_ADDRESS, symbol: "HEX", name: "HEX" },
+      {
+        volume: { h24: 2000 },
+        liquidity: { usd: 50 },
+        pairCreatedAt: youngMs,
+      },
+    );
+    const oldPair = rawPair(
+      "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      {
+        address: "0x4444444444444444444444444444444444444444",
+        symbol: "OLD",
+        name: "Old",
+      },
+      {
+        volume: { h24: 2000 },
+        liquidity: { usd: 50 },
+        pairCreatedAt: 1_700_000_000 - 20 * 86_400,
+      },
+    );
+    const noAge = rawPair(
+      "0xffffffffffffffffffffffffffffffffffffffff",
+      {
+        address: "0x5555555555555555555555555555555555555555",
+        symbol: "NOAGE",
+        name: "No Age",
+      },
+      { volume: { h24: 5000 }, liquidity: { usd: 10 } },
+    );
+    const thin = rawPair(
+      "0x1212121212121212121212121212121212121212",
+      {
+        address: "0x6666666666666666666666666666666666666666",
+        symbol: "THIN",
+        name: "Thin",
+      },
+      {
+        volume: { h24: 100 },
+        liquidity: { usd: 400 },
+        txns: { h24: { buys: 30, sells: 20 } },
+        pairCreatedAt: youngMs,
+      },
+    );
+    const pairs = [
+      young,
+      youngSecondsPair,
+      missingLiquidity,
+      hex,
+      oldPair,
+      noAge,
+      thin,
+    ]
+      .map((pair) => normalizeDexScreenerPair(pair))
+      .filter((pair) => pair !== null);
+    const alerts = screenEthereumWethScamAlerts(pairs, {
+      nowMs,
+      maxAgeDays: 14,
+      first: 25,
+    });
+    const youngAlert = alerts.find((alert) => alert.pair === young.pairAddress);
+    expect(youngAlert?.type).toBe("high_volume_low_liquidity_young_pair");
+    expect(youngAlert?.severity).toBe("medium");
+    expect(youngAlert?.evidence.volume_usd_h24).toBe(2000);
+    expect(youngAlert?.evidence.liquidity_usd).toBe(50);
+    const secondsAlert = alerts.find(
+      (alert) => alert.pair === youngSecondsPair.pairAddress,
+    );
+    expect(secondsAlert?.severity).toBe("high");
+    expect(secondsAlert?.evidence.volumeToLiquidity).toBe(50);
+    expect(alerts.some((alert) => alert.pair === missingLiquidity.pairAddress)).toBe(
+      false,
+    );
+    expect(alerts.some((alert) => alert.evidence.liquidity_usd === 0)).toBe(false);
+    expect(alerts.some((alert) => alert.tokenHints.includes("HEX"))).toBe(false);
+    expect(alerts.some((alert) => alert.pair === oldPair.pairAddress)).toBe(false);
+    expect(alerts.some((alert) => alert.pair === noAge.pairAddress)).toBe(false);
+    expect(
+      alerts.some(
+        (alert) =>
+          alert.pair === thin.pairAddress &&
+          alert.type === "thin_liquidity_high_activity",
+      ),
+    ).toBe(true);
+    expect(alerts.some((alert) => alert.type === "liquidity_pull_signal")).toBe(
+      false,
+    );
+  });
+
+  it("returns empty alerts and source_error when DexScreener returns 503", async () => {
+    const { resetDexScreenerSpacing } = await import("../src/data/dexscreener.js");
+    resetDexScreenerSpacing();
+    const { ethereumScamAlerts } = await import(
+      "../src/tools/analytics/ethereumRankings.js"
+    );
+    const fetchImpl = vi.fn(async () => new Response("nope", { status: 503 }));
+    const result = await ethereumScamAlerts(
+      cfg,
+      { first: 25, maxAgeDays: 14, minBurnUsd: 500 },
+      { fetchImpl: fetchImpl as unknown as typeof fetch, skipSpacing: true },
+    );
+    expect(result.alerts).toEqual([]);
+    expect(result.count).toBe(0);
+    expect(result.source_error).toMatch(/503/);
+    expect(result.chain).toBe("ethereum");
+    expect(result.chainId).toBe(1);
+    expect(result.researchOnly).toBe(true);
+    expect(result.signing).toBe(false);
+    expect(result.source).toBe("dexscreener");
+    expect(result.scoreKind).toBe("heuristic_directional");
+    expect(result.settlementGrade).toBe(false);
+    expect(result.minBurnUsdIgnored).toBe(true);
+    expect(result.lpBurnAlerts).toBe("omitted");
+    expect(result.note).toMatch(/not PulseX/);
+    expect(result.note).toMatch(/not a confirmed scam/i);
+    expect(result.note).toMatch(/not treated as clean/);
+    expect(result.note).toMatch(/minBurnUsd is accepted and ignored/);
+    expect(JSON.stringify(result.alerts)).not.toMatch(/0x/);
+  });
+
+  it("omits chain on get_scam_alerts and stays on the PulseX path", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        urls.push(String(input));
+        const payload = { data: { pairs: [], burns: [] } };
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+    const { resetToolRegistry } = await import("../src/tools/define.js");
+    const { registerAdvancedAnalyticsTools } = await import(
+      "../src/tools/analytics/advanced.js"
+    );
+    resetToolRegistry();
+    const handlers = new Map<
+      string,
+      (args?: Record<string, unknown>) => Promise<{
+        content: Array<{ type: string; text: string }>;
+        isError?: boolean;
+      }>
+    >();
+    const schemas = new Map<
+      string,
+      { safeParse: (value: unknown) => { success: boolean; data?: { chain?: string } } }
+    >();
+    const server = {
+      registerTool: (name: string, config: { inputSchema?: unknown }, cb: unknown) => {
+        if (config?.inputSchema && typeof config.inputSchema === "object") {
+          schemas.set(
+            name,
+            config.inputSchema as {
+              safeParse: (value: unknown) => {
+                success: boolean;
+                data?: { chain?: string };
+              };
+            },
+          );
+        }
+        if (typeof cb === "function") {
+          handlers.set(
+            name,
+            cb as (args?: Record<string, unknown>) => Promise<{
+              content: Array<{ type: string; text: string }>;
+              isError?: boolean;
+            }>,
+          );
+        }
+      },
+    };
+    registerAdvancedAnalyticsTools(server as never, baseConfig);
+    const parsed = schemas.get("get_scam_alerts")?.safeParse({});
+    expect(parsed?.success).toBe(true);
+    expect(parsed?.data?.chain).toBe("pulsechain");
+
+    const res = await handlers.get("get_scam_alerts")!({});
+    const body = parseToolJson(res);
+    expect(body.ok).toBe(true);
+    expect(String(body.data?.method ?? "")).toMatch(/PulseX/);
+    expect(body.data?.chain).toBeUndefined();
+    expect(body.data?.source).not.toBe("dexscreener");
+    expect(urls.some((url) => url.includes("dexscreener"))).toBe(false);
+    expect(urls.some((url) => url.includes("example.com"))).toBe(true);
+  });
+});

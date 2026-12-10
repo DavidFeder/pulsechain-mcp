@@ -654,8 +654,10 @@ export function registerFreeTierAnalyticsTools(
       "Aggregate PulseX market stats: TVL (totalLiquidityUSD), cumulative " +
       "volume, pair/tx counts, recent daily volumes, PLS price. From public " +
       "PulseX factory + day data. Optional chain=ethereum reads DefiLlama " +
-      "Ethereum TVL and the last 8 historical TVL points. Volume, pair counts, " +
-      "PLS price, and gainers stay empty on that path. Omit chain for PulseX.",
+      "Ethereum TVL, the last 8 historical TVL points, and separate DefiLlama " +
+      "sections for Ethereum DEX volume, fees, and USD-pegged stablecoin " +
+      "circulation. Those sections are not PulseX. Volume, pair counts, PLS " +
+      "price, and gainers stay empty on that path. Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
       version: versionSchema,

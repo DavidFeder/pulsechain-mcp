@@ -43,6 +43,7 @@ import {
   ethHolderRank,
   ethWalletBalances,
 } from "./ethereumSurface.js";
+import { ethereumScamAlerts } from "./ethereumRankings.js";
 import { labelSubgraphSwapRow } from "./helpers.js";
 import {
   buildFundingNodes,
@@ -332,15 +333,28 @@ export function registerAdvancedAnalyticsTools(
       "Recent suspicious PulseX tokens/pairs from public subgraph heuristics only. " +
       "Signals: (1) young pairs with volume>>liquidity, (2) thin-reserve high-tx pairs, " +
       "(3) large LP burns vs remaining reserves (liquidity-pull). " +
-      "Each alert includes confidence + method. Heuristic/directional only — not a definitive scam oracle or settlement-grade feed.",
+      "Each alert includes confidence + method. Heuristic/directional only — not a definitive scam oracle or settlement-grade feed. " +
+      "Optional chain=ethereum screens DexScreener pools that include Ethereum WETH. " +
+      "That path is not an ABI scan, not PulseX, and not a confirmed scam, and it omits LP-burn alerts without treating the omission as clean. " +
+      "Omit chain for the PulseX subgraph.",
     category: "analytics",
     inputSchema: {
       first: z.number().int().min(5).max(50).default(25),
       maxAgeDays: z.number().min(1).max(90).default(14),
       minBurnUsd: z.number().min(0).default(500),
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethereumScamAlerts(cfg, {
+            first: args.first,
+            maxAgeDays: args.maxAgeDays,
+            minBurnUsd: args.minBurnUsd,
+          }),
+        );
+      }
       const first = (args.first as number) ?? 25;
       const version = (args.version as "v1" | "v2") ?? "v2";
       const maxAgeDays = (args.maxAgeDays as number) ?? 14;

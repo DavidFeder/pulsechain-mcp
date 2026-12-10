@@ -530,6 +530,7 @@ describe("tool list and schemas", () => {
       "get_top_tokens",
       "get_top_pairs",
       "get_honeypots",
+      "get_scam_alerts",
       "defillama_pulsechain_tvl",
       "defillama_pulsechain_protocols",
       "hex_stake_summary",
@@ -546,7 +547,8 @@ describe("tool list and schemas", () => {
           name === "estimate_gas" ||
           name === "blockscout_event_logs" ||
           name === "hex_global_state" ||
-          name === "get_market_overview"
+          name === "get_market_overview" ||
+          name === "get_scam_alerts"
           ? {}
           : name === "get_token_history"
             ? { address: HEX }

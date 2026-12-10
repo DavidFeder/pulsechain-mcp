@@ -396,3 +396,189 @@ export async function ethereumHoneypots(
     ...HEURISTIC_SCORE_HONESTY,
   };
 }
+
+const YOUNG_VOLUME_RATIO = 20;
+const HIGH_VOLUME_RATIO = 50;
+const THIN_LIQUIDITY_USD = 500;
+const THIN_MAX_AGE_DAYS = 3;
+const THIN_MIN_TXNS = 50;
+const DAY_MS = 86_400_000;
+
+const ETHEREUM_SCAM_METHOD =
+  "DexScreener WETH-pool screen: young pairs with high volume/liquidity, and thin liquidity with high buy/sell activity. LP-burn alerts are omitted.";
+
+const ETHEREUM_SCAM_NOTE =
+  "Heuristic DexScreener screen of pools that include Ethereum WETH. Not an ABI scan, not PulseX, and not a confirmed scam. " +
+  "LP-burn alerts are omitted on this path and are not treated as clean. minBurnUsd is accepted and ignored. " +
+  WETH_FORK_NOTE;
+
+export interface EthereumScamAlert {
+  type: "high_volume_low_liquidity_young_pair" | "thin_liquidity_high_activity";
+  severity: "medium" | "high";
+  message: string;
+  pair: string;
+  tokenHints: string[];
+  evidence: Record<string, unknown>;
+  confidence: "low";
+}
+
+function clampDays(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(parsed)) return 14;
+  return Math.min(90, Math.max(1, parsed));
+}
+
+/** DexScreener pairCreatedAt is milliseconds when it is greater than 1e12. */
+function pairCreatedMs(pair: DexScreenerPairSummary): number | undefined {
+  const raw = pair.pairCreatedAt;
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return undefined;
+  return raw > 1e12 ? raw : raw * 1000;
+}
+
+function ageInDays(createdMs: number, nowMs: number): number | undefined {
+  const age = (nowMs - createdMs) / DAY_MS;
+  if (!Number.isFinite(age) || age < 0) return undefined;
+  return age;
+}
+
+function roundDays(age: number): number {
+  return Math.round(age * 100) / 100;
+}
+
+function h24TradeCounts(
+  pair: DexScreenerPairSummary,
+): { buys: number; sells: number } | undefined {
+  const window = pair.txns?.h24;
+  if (!window) return undefined;
+  const buys = finiteNumber(window.buys);
+  const sells = finiteNumber(window.sells);
+  if (buys === undefined || sells === undefined) return undefined;
+  return { buys, sells };
+}
+
+/**
+ * Pure WETH-pool screen. Missing volume, liquidity, age, buys, or sells are
+ * skipped. Nothing here substitutes 0 or 1, and nothing here emits an LP burn.
+ */
+export function screenEthereumWethScamAlerts(
+  pairs: readonly DexScreenerPairSummary[],
+  options: { maxAgeDays?: unknown; first?: unknown; nowMs?: number } = {},
+): EthereumScamAlert[] {
+  const maxAgeDays = clampDays(options.maxAgeDays);
+  const first = clampLimit(options.first, 25, 50);
+  const nowMs = options.nowMs ?? Date.now();
+  const thinAgeCap = Math.min(THIN_MAX_AGE_DAYS, maxAgeDays);
+  const alerts: EthereumScamAlert[] = [];
+
+  for (const pair of pairs) {
+    const token = counterpart(pair);
+    if (!token) continue;
+    if (CORE_ETHEREUM_SKIP.has(token.address)) continue;
+
+    const createdMs = pairCreatedMs(pair);
+    const age = createdMs === undefined ? undefined : ageInDays(createdMs, nowMs);
+    const volume = ethereumPairMetric(pair, "volume");
+    const liquidity = ethereumPairMetric(pair, "liquidity");
+    const hints = [token.symbol, "WETH"].filter((item) => item !== "");
+
+    if (
+      age !== undefined &&
+      age <= maxAgeDays &&
+      volume !== undefined &&
+      liquidity !== undefined &&
+      liquidity > 0 &&
+      volume / liquidity >= YOUNG_VOLUME_RATIO
+    ) {
+      const ratio = volume / liquidity;
+      alerts.push({
+        type: "high_volume_low_liquidity_young_pair",
+        severity: ratio >= HIGH_VOLUME_RATIO ? "high" : "medium",
+        message: `Young pair with volume/liquidity ratio ~${ratio.toFixed(1)}x.`,
+        pair: pair.pairAddress,
+        tokenHints: hints,
+        evidence: {
+          tokenAddress: token.address,
+          ageDays: roundDays(age),
+          volume_usd_h24: volume,
+          liquidity_usd: liquidity,
+          volumeToLiquidity: ratio,
+        },
+        confidence: "low",
+      });
+    }
+
+    const counts = h24TradeCounts(pair);
+    if (
+      age !== undefined &&
+      age <= thinAgeCap &&
+      liquidity !== undefined &&
+      liquidity < THIN_LIQUIDITY_USD &&
+      counts !== undefined &&
+      counts.buys + counts.sells >= THIN_MIN_TXNS
+    ) {
+      alerts.push({
+        type: "thin_liquidity_high_activity",
+        severity: "medium",
+        message:
+          "Very new pair with thin USD liquidity but elevated buy and sell count.",
+        pair: pair.pairAddress,
+        tokenHints: hints,
+        evidence: {
+          tokenAddress: token.address,
+          ageDays: roundDays(age),
+          liquidity_usd: liquidity,
+          buys: counts.buys,
+          sells: counts.sells,
+          tx_count_h24: counts.buys + counts.sells,
+        },
+        confidence: "low",
+      });
+    }
+  }
+
+  alerts.sort((a, b) => {
+    const rank = { high: 2, medium: 1 };
+    const delta = rank[b.severity] - rank[a.severity];
+    if (delta !== 0) return delta;
+    const pairDelta = a.pair.localeCompare(b.pair);
+    if (pairDelta !== 0) return pairDelta;
+    return a.type.localeCompare(b.type);
+  });
+  return alerts.slice(0, first);
+}
+
+export async function ethereumScamAlerts(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  args: {
+    first?: unknown;
+    maxAgeDays?: unknown;
+    minBurnUsd?: unknown;
+    nowMs?: number;
+  } = {},
+  fetchOptions: DexScreenerFetchOptions = {},
+) {
+  const loaded = await loadEthereumWethPairs(config, fetchOptions);
+  const alerts = loaded.source_error
+    ? []
+    : screenEthereumWethScamAlerts(loaded.pairs, {
+        maxAgeDays: args.maxAgeDays,
+        first: args.first,
+        nowMs: args.nowMs,
+      });
+  return {
+    chain: "ethereum" as const,
+    chainId: ETHEREUM_CHAIN_ID,
+    researchOnly: true as const,
+    signing: false as const,
+    anchor_address: ETHEREUM_WETH_ANCHOR,
+    alerts,
+    count: alerts.length,
+    source: "dexscreener" as const,
+    source_error: loaded.source_error,
+    method: ETHEREUM_SCAM_METHOD,
+    note: ETHEREUM_SCAM_NOTE,
+    minBurnUsdIgnored: true as const,
+    lpBurnAlerts: "omitted" as const,
+    ...HEURISTIC_SCORE_HONESTY,
+  };
+}

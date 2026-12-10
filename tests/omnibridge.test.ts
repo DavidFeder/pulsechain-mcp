@@ -3,7 +3,7 @@
  * PulseChain RPC is enough. No signing, relay, or wallet policy changes.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { encodeFunctionData, parseAbi } from "viem";
+import { encodeFunctionData, encodeFunctionResult, getAddress, parseAbi } from "viem";
 import { z } from "zod";
 import { loadConfig } from "../src/config.js";
 import {
@@ -40,6 +40,21 @@ const VIEW_ABI = parseAbi([
   "function HOME_TO_FOREIGN_FEE() view returns (bytes32)",
   "function FOREIGN_TO_HOME_FEE() view returns (bytes32)",
   "function getFee(bytes32,address) view returns (uint256)",
+  "function feeManager() view returns (address)",
+  "function totalSpentPerDay(address,uint256) view returns (uint256)",
+  "function numAffirmationsSigned(bytes32) view returns (uint256)",
+  "function affirmationsSigned(bytes32) view returns (bool)",
+  "function messagesSigned(bytes32) view returns (bool)",
+  "function messageFixed(bytes32) view returns (bool)",
+  "function isRegisteredAsNativeToken(address) view returns (bool)",
+  "function isBridgedTokenDeployAcknowledged(address) view returns (bool)",
+  "function bridgedTokenAddress(address) view returns (address)",
+  "function validatorList() view returns (address[])",
+  "function getBridgeValidatorsInterfacesVersion() view returns (uint64,uint64,uint64)",
+  "function decimalShift() view returns (int256)",
+  "function gasLimitManager() view returns (address)",
+  "function forwardingRulesManager() view returns (address)",
+  "function tokenFactory() view returns (address)",
 ]);
 
 function selector(functionName: string, args: readonly unknown[] = []): string {
@@ -104,7 +119,41 @@ const SEL = {
   homeToForeignFee: selector("HOME_TO_FOREIGN_FEE"),
   foreignToHomeFee: selector("FOREIGN_TO_HOME_FEE"),
   getFee: selector("getFee", [ZERO_BYTES32, ZERO]),
+  feeManagerFn: selector("feeManager"),
+  spent2: selector("totalSpentPerDay", [ZERO, 0n]),
+  numAffirmations: selector("numAffirmationsSigned", [ZERO_BYTES32]),
+  affirmationsSigned: selector("affirmationsSigned", [ZERO_BYTES32]),
+  messagesSigned: selector("messagesSigned", [ZERO_BYTES32]),
+  messageFixed: selector("messageFixed", [ZERO_BYTES32]),
+  nativeToken: selector("isRegisteredAsNativeToken", [ZERO]),
+  deployAck: selector("isBridgedTokenDeployAcknowledged", [ZERO]),
+  bridgedToken: selector("bridgedTokenAddress", [ZERO]),
+  validatorList: selector("validatorList"),
+  validatorInterfaces: selector("getBridgeValidatorsInterfacesVersion"),
+  ambShift: selector("decimalShift"),
+  gasLimitManager: selector("gasLimitManager"),
+  forwardingRules: selector("forwardingRulesManager"),
+  tokenFactory: selector("tokenFactory"),
 } as const;
+
+const FEE_MANAGER = "0x5555555555555555555555555555555555555555";
+const ETH_MEDIATOR_BRIDGED = "0x3333333333333333333333333333333333333333";
+const GAS_LIMIT_MANAGER = "0x6666666666666666666666666666666666666666";
+const FORWARDING_RULES_MANAGER = "0x7777777777777777777777777777777777777777";
+const LONG_VALIDATORS = Array.from({ length: 33 }, (_, i) =>
+  getAddress(`0x${(i + 1).toString(16).padStart(40, "0")}`),
+);
+
+type MockOpts = {
+  mode: MapMode;
+  feeManagerContract?: "present" | "revert" | "zero";
+  spentFallback?: boolean;
+  registration?: boolean;
+  messageViews?: boolean;
+  validatorList?: boolean;
+  ambDecimalShift?: boolean;
+  managers?: boolean;
+};
 
 const STORED_MESSAGE =
   "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000010100000000000000000000000000000000000000000000000000000000000000";
@@ -138,7 +187,8 @@ function otherSide(to: string): string {
   return pair?.address ?? ZERO;
 }
 
-function callResult(to: string, data: string, mode: MapMode): string {
+function callResult(to: string, data: string, opts: MockOpts): string {
+  const mode = opts.mode;
   const sel = data.slice(0, 10).toLowerCase();
   const arg = argAddress(data);
   if (sel === SEL.implementation) return word(IMPL);
@@ -153,7 +203,16 @@ function callResult(to: string, data: string, mode: MapMode): string {
   if (sel === SEL.max) return word("1f4");
   if (sel === SEL.registered) return word("1");
   if (sel === SEL.shift) return word("0");
-  if (sel === SEL.spent) return word("a");
+  if (sel === SEL.spent) {
+    if (opts.spentFallback) throw new Error("execution reverted");
+    return word("a");
+  }
+  if (sel === SEL.spent2) {
+    const day = data.slice(74, 138).toLowerCase();
+    if (!opts.spentFallback) throw new Error(`unexpected selector ${sel}`);
+    if (day !== "64".padStart(64, "0")) throw new Error(`unexpected day ${day}`);
+    return word("1e");
+  }
   if (sel === SEL.executed) return word("14");
   if (sel === SEL.within || sel === SEL.withinExec) return word("1");
   if (sel === SEL.day) return word("64");
@@ -161,7 +220,17 @@ function callResult(to: string, data: string, mode: MapMode): string {
   if (sel === SEL.maxGas) return word("7a120");
   if (sel === SEL.signatures) return word("1");
   if (sel === SEL.requestGas) return word("30d40");
-  if (sel === SEL.feeManager) return word(OWNER);
+  if (sel === SEL.feeManager) {
+    if (opts.feeManagerContract === "revert") throw new Error("execution reverted");
+    if (opts.feeManagerContract === "zero") return word(ZERO);
+    return word(OWNER);
+  }
+  if (sel === SEL.feeManagerFn) {
+    if (opts.feeManagerContract === "revert" || opts.feeManagerContract === "zero") {
+      return word(FEE_MANAGER);
+    }
+    throw new Error(`unexpected selector ${sel}`);
+  }
   if (sel === SEL.feeManagerMode) return bytes4("0x59b267f4");
   if (sel === SEL.gasPrice) return word("3b9aca00");
   if (sel === SEL.message) return STORED_MESSAGE;
@@ -187,6 +256,69 @@ function callResult(to: string, data: string, mode: MapMode): string {
   if (sel === SEL.ambOwner) return word(OWNER);
   if (sel === SEL.validatorCount) return word("2");
   if (sel === SEL.validators) return word(OWNER);
+  if (sel === SEL.validatorList) {
+    if (!opts.validatorList) throw new Error(`unexpected selector ${sel}`);
+    return encodeFunctionResult({
+      abi: VIEW_ABI,
+      functionName: "validatorList",
+      result: LONG_VALIDATORS,
+    });
+  }
+  if (sel === SEL.validatorInterfaces) {
+    if (!opts.validatorList) throw new Error(`unexpected selector ${sel}`);
+    return encodeFunctionResult({
+      abi: VIEW_ABI,
+      functionName: "getBridgeValidatorsInterfacesVersion",
+      result: [1n, 2n, 3n],
+    });
+  }
+  if (sel === SEL.ambShift) {
+    if (!opts.ambDecimalShift) throw new Error(`unexpected selector ${sel}`);
+    return word("8");
+  }
+  if (sel === SEL.gasLimitManager) {
+    if (!opts.managers) throw new Error(`unexpected selector ${sel}`);
+    return word(GAS_LIMIT_MANAGER);
+  }
+  if (sel === SEL.forwardingRules) {
+    if (!opts.managers) throw new Error(`unexpected selector ${sel}`);
+    return word(FORWARDING_RULES_MANAGER);
+  }
+  if (sel === SEL.tokenFactory) {
+    if (!opts.managers) throw new Error(`unexpected selector ${sel}`);
+    return word(ZERO);
+  }
+  if (sel === SEL.numAffirmations) {
+    if (!opts.messageViews) throw new Error(`unexpected selector ${sel}`);
+    return word("4");
+  }
+  if (sel === SEL.affirmationsSigned) {
+    if (!opts.messageViews) throw new Error(`unexpected selector ${sel}`);
+    return word("1");
+  }
+  if (sel === SEL.messagesSigned) {
+    if (!opts.messageViews) throw new Error(`unexpected selector ${sel}`);
+    return word("0");
+  }
+  if (sel === SEL.messageFixed) {
+    if (!opts.messageViews) throw new Error(`unexpected selector ${sel}`);
+    return word("1");
+  }
+  if (sel === SEL.nativeToken || sel === SEL.deployAck) {
+    if (!opts.registration) throw new Error(`unexpected selector ${sel}`);
+    return word("1");
+  }
+  if (sel === SEL.bridgedToken) {
+    if (!opts.registration) throw new Error(`unexpected selector ${sel}`);
+    if (to.toLowerCase() === OMNIBRIDGE_MEDIATORS[0].address.toLowerCase()) {
+      return word(ETH_MEDIATOR_BRIDGED);
+    }
+    if (to.toLowerCase() === OMNIBRIDGE_MEDIATORS[1].address.toLowerCase()) {
+      if (arg === FORK_WETH_ADDRESS.toLowerCase()) return word(BRIDGED_WETH_ADDRESS);
+      if (arg === HEX_ADDRESS.toLowerCase()) return word(EHEX_ADDRESS);
+    }
+    return word(ZERO);
+  }
   if (sel === SEL.reward) return word(OWNER);
   if (sel === SEL.totalSupply || sel === SEL.balanceOf) return word("64");
   if (sel === SEL.interfaces) {
@@ -219,6 +351,13 @@ function installFetch(opts: {
   mode?: MapMode;
   ethereum?: "ok" | "throw" | "forbidden";
   pulseThrows?: boolean;
+  feeManagerContract?: MockOpts["feeManagerContract"];
+  spentFallback?: boolean;
+  registration?: boolean;
+  messageViews?: boolean;
+  validatorList?: boolean;
+  ambDecimalShift?: boolean;
+  managers?: boolean;
 }) {
   const seen: string[] = [];
   const handler =
@@ -242,10 +381,30 @@ function installFetch(opts: {
         if (call.method === "eth_getStorageAt") return jsonRpc(call.id, word("0"));
         if (call.method === "eth_call") {
           const tx = call.params?.[0] as { to?: string; data?: string };
-          return jsonRpc(
-            call.id,
-            callResult(String(tx?.to), String(tx?.data), opts.mode ?? "catalog"),
-          );
+          try {
+            return jsonRpc(
+              call.id,
+              callResult(String(tx?.to), String(tx?.data), {
+                mode: opts.mode ?? "catalog",
+                feeManagerContract: opts.feeManagerContract,
+                spentFallback: opts.spentFallback,
+                registration: opts.registration,
+                messageViews: opts.messageViews,
+                validatorList: opts.validatorList,
+                ambDecimalShift: opts.ambDecimalShift,
+                managers: opts.managers,
+              }),
+            );
+          } catch (err) {
+            return {
+              jsonrpc: "2.0",
+              id: call.id,
+              error: {
+                code: 3,
+                message: err instanceof Error ? err.message : "execution reverted",
+              },
+            };
+          }
         }
         return { jsonrpc: "2.0", id: call.id, error: { message: call.method ?? "unknown" } };
       });
@@ -334,6 +493,17 @@ describe("omnibridge research tools", () => {
     expect(token?.feeManager).toBe(OWNER);
     expect(token?.feeManagerMode).toBe("0x59b267f4");
     expect(token?.feeManagerReward).toBe(OWNER);
+    expect(token?.feeManagerOwner).toBe(OWNER);
+    expect(token?.owner).toBe(OWNER);
+    expect(token?.upgradeabilityOwner).toBe(OWNER);
+    expect(token?.gasLimitManager).toBeNull();
+    expect(token?.forwardingRulesManager).toBeNull();
+    expect(token?.tokenFactory).toBeNull();
+    expect(token?.amb?.bridgeMode).toBe("0xb1516c26");
+    expect(token?.amb?.bridgeInterfacesVersion).toBe("3.3.0");
+    expect(token?.amb?.decimalShift).toBeNull();
+    expect(token?.amb?.validators?.owner).toBe(OWNER);
+    expect(token?.amb?.validators?.interfacesVersion).toBeNull();
     expect(token?.amb?.note).toMatch(/Not a relay/);
     expect(info.messages).toBeNull();
     const pls = pulse.find((row) => row.role === "pulsechain_pls");
@@ -590,6 +760,171 @@ describe("omnibridge research tools", () => {
     await expect(omnibridgeInfo(loadConfig({}), "0x1234")).rejects.toThrow(/messageId/);
   });
 
+  it("reads getFee from feeManager() when feeManagerContract is absent", async () => {
+    installFetch({ ethereum: "forbidden", feeManagerContract: "revert" });
+    const info = await omnibridgeInfo(loadConfig({}));
+    const token = info.mediators.find((row) => row.role === "pulsechain_token");
+    expect(token?.feeManager).toBe(getAddress(FEE_MANAGER));
+    expect(token?.feeManagerMode).toBe("0x59b267f4");
+    expect(token?.feeManagerReward).toBe(OWNER);
+    expect(token?.feeManagerOwner).toBe(OWNER);
+    const weth = await bridgedTokenLookup(loadConfig({}), BRIDGED_WETH_ADDRESS);
+    expect(weth.fees?.feeManager).toBe(getAddress(FEE_MANAGER));
+    expect(weth.fees?.homeToForeign.fee).toBe("5");
+    expect(weth.fees?.foreignToHome.fee).toBe("7");
+    expect(weth.pulsechain?.address).toBe(BRIDGED_WETH_ADDRESS);
+    expect(JSON.stringify(weth)).not.toMatch(/apikey/i);
+    expect(JSON.stringify(weth)).not.toMatch(/private key/i);
+
+    installFetch({ ethereum: "forbidden", feeManagerContract: "zero" });
+    const zeroed = await bridgedTokenLookup(loadConfig({}), BRIDGED_WETH_ADDRESS);
+    expect(zeroed.fees?.feeManager).toBe(getAddress(FEE_MANAGER));
+    expect(zeroed.fees?.homeToForeign.fee).toBe("5");
+    expect(zeroed.fees?.foreignToHome.fee).toBe("7");
+    expect(zeroed.pulsechain?.address).toBe(BRIDGED_WETH_ADDRESS);
+  });
+
+  it("uses the 2-arg spent view with the current day when the 1-arg view is absent", async () => {
+    installFetch({ ethereum: "forbidden", spentFallback: true });
+    const weth = await bridgedTokenLookup(loadConfig({}), BRIDGED_WETH_ADDRESS);
+    expect(weth.limits?.currentDay).toBe("100");
+    expect(weth.limits?.totalSpentPerDay).toBe("30");
+    expect(weth.limits?.dailyRemaining).toBe("970");
+    expect(weth.limits?.totalExecutedPerDay).toBe("20");
+    expect(weth.limits?.executionRemaining).toBe("1980");
+    expect(weth.pulsechain?.address).toBe(BRIDGED_WETH_ADDRESS);
+    expect(weth.ethereumMediatorLimits).toBeNull();
+  });
+
+  it("keeps the resolved PulseChain address when registration and the Ethereum mediator disagree", async () => {
+    installFetch({ mode: "catalog", ethereum: "forbidden", registration: true });
+    const cfg = loadConfig({});
+    const weth = await bridgedTokenLookup(cfg, BRIDGED_WETH_ADDRESS);
+    expect(weth.pulsechain?.address).toBe(BRIDGED_WETH_ADDRESS);
+    expect(weth.ethereum?.address).toBe(FORK_WETH_ADDRESS);
+    expect(weth.registration?.bridgedTokenAddress).toBe(BRIDGED_WETH_ADDRESS);
+    expect(weth.registration?.agreesWithResolved).toBe(true);
+    expect(weth.registration?.isRegisteredAsNativeToken).toBe(true);
+    expect(weth.registration?.isBridgedTokenDeployAcknowledged).toBe(true);
+    expect(weth.registration?.note).toMatch(/does not replace/);
+    expect(weth.registration?.note).toMatch(/pHEX/);
+    expect(weth.registration?.note).toMatch(/state-fork/);
+    expect(weth.ethereumMediatorLimits).toBeNull();
+    expect(weth.identity.pulsechainStateFork.address).toBe(FORK_WETH_ADDRESS);
+    expect(weth.identity.pulsechainBridged.address).toBe(BRIDGED_WETH_ADDRESS);
+
+    const hex = await bridgedTokenLookup(cfg, HEX_ADDRESS);
+    expect(hex.phexException).toBe(true);
+    expect(hex.pulsechain?.address).toBe(EHEX_ADDRESS);
+    expect(hex.identity.pulsechainStateFork.address).toBe(HEX_ADDRESS);
+    expect(hex.registration?.bridgedTokenAddress).toBe(EHEX_ADDRESS);
+    expect(hex.registration?.agreesWithResolved).toBe(true);
+    expect(hex.note).toMatch(/pHEX/);
+
+    installFetch({ mode: "catalog", ethereum: "ok", registration: true });
+    const withEth = await bridgedTokenLookup(
+      loadConfig({ ETHEREUM_RPC_URL: "https://eth.example.test/rpc" }),
+      BRIDGED_WETH_ADDRESS,
+    );
+    expect(withEth.pulsechain?.address).toBe(BRIDGED_WETH_ADDRESS);
+    expect(withEth.registration?.bridgedTokenAddress).toBe(BRIDGED_WETH_ADDRESS);
+    expect(withEth.ethereumMediatorLimits?.bridgedTokenAddress).toBe(
+      getAddress(ETH_MEDIATOR_BRIDGED),
+    );
+    expect(withEth.ethereumMediatorLimits?.bridgedTokenAddress).not.toBe(
+      withEth.pulsechain?.address,
+    );
+    expect(withEth.ethereumMediatorLimits?.note).toMatch(/not the PulseChain e\*/);
+    expect(withEth.ethereumMediatorLimits?.note).toMatch(/not used as the counterpart/);
+    expect(withEth.ethereumMediatorLimits?.isRegisteredAsNativeToken).toBe(true);
+    expect(withEth.ethereumMediatorLimits?.dailyLimit).toBe("1000");
+    expect(withEth.ethereumMediatorLimits?.requestGasLimit).toBe("200000");
+    expect(withEth.ethereumMediatorLimits?.maxAvailablePerTx).toBe("100");
+    const json = JSON.stringify(withEth);
+    expect(json).not.toMatch(/apikey/i);
+    expect(json).not.toMatch(/private key/i);
+    expect(json).not.toMatch(/0x[a-fA-F0-9]{130}(?![a-fA-F0-9])/);
+
+    resetRpcClient();
+    installFetch({ mode: "catalog", ethereum: "throw", registration: true });
+    const failedEth = await bridgedTokenLookup(
+      loadConfig({ ETHEREUM_RPC_URL: "https://eth.example.test/rpc" }),
+      BRIDGED_WETH_ADDRESS,
+    );
+    expect(failedEth.found).toBe(true);
+    expect(failedEth.pulsechain?.address).toBe(BRIDGED_WETH_ADDRESS);
+    expect(failedEth.ethereumMediatorLimits).toBeNull();
+  });
+
+  it("reports affirmation and messageFixed views, null when the mock omits them", async () => {
+    const messageId = `0x${"ab".repeat(32)}`;
+    installFetch({ ethereum: "forbidden" });
+    const missing = await omnibridgeInfo(loadConfig({}), messageId);
+    const pulseMissing = missing.messages?.filter((row) => row.chain === "pulsechain") ?? [];
+    const ethMissing = missing.messages?.filter((row) => row.chain === "ethereum") ?? [];
+    expect(pulseMissing.length).toBeGreaterThan(0);
+    expect(ethMissing.length).toBeGreaterThan(0);
+    expect(ethMissing.every((row) => row.status === "unavailable")).toBe(true);
+    for (const row of [...pulseMissing, ...ethMissing]) {
+      expect(row.numAffirmationsSigned).toBeNull();
+      expect(row.affirmationsSigned).toBeNull();
+      expect(row.messagesSigned).toBeNull();
+      expect(row.messageFixed).toBeNull();
+    }
+    expect(pulseMissing.every((row) => row.messageHash === MESSAGE_HASH)).toBe(true);
+    expect(pulseMissing.every((row) => row.storedByteLength === 1)).toBe(true);
+    expect(pulseMissing.every((row) => row.status === "stored")).toBe(true);
+
+    installFetch({ ethereum: "forbidden", messageViews: true });
+    const present = await omnibridgeInfo(loadConfig({}), messageId);
+    const pulse = present.messages?.filter((row) => row.chain === "pulsechain") ?? [];
+    const eth = present.messages?.filter((row) => row.chain === "ethereum") ?? [];
+    expect(pulse.every((row) => row.numAffirmationsSigned === "4")).toBe(true);
+    expect(pulse.every((row) => row.affirmationsSigned === true)).toBe(true);
+    expect(pulse.every((row) => row.messagesSigned === false)).toBe(true);
+    expect(pulse.every((row) => row.messageFixed === true)).toBe(true);
+    expect(pulse.every((row) => row.status === "stored")).toBe(true);
+    expect(pulse.every((row) => row.messageHash === MESSAGE_HASH)).toBe(true);
+    expect(pulse.every((row) => row.storedByteLength === 1)).toBe(true);
+    expect(eth.every((row) => row.status === "unavailable")).toBe(true);
+    for (const row of eth) {
+      expect(row.numAffirmationsSigned).toBeNull();
+      expect(row.affirmationsSigned).toBeNull();
+      expect(row.messagesSigned).toBeNull();
+      expect(row.messageFixed).toBeNull();
+    }
+    const json = JSON.stringify(present);
+    expect(json).not.toMatch(/apikey/i);
+    expect(json).not.toMatch(/private key/i);
+    expect(json).not.toMatch(/0x[a-fA-F0-9]{130}(?![a-fA-F0-9])/);
+  });
+
+  it("prefers validatorList, caps it at 32, and reads the other public mediator views", async () => {
+    installFetch({
+      ethereum: "forbidden",
+      validatorList: true,
+      ambDecimalShift: true,
+      managers: true,
+    });
+    const info = await omnibridgeInfo(loadConfig({}));
+    const token = info.mediators.find((row) => row.role === "pulsechain_token");
+    expect(token?.amb?.validators?.addresses).toHaveLength(32);
+    expect(token?.amb?.validators?.truncated).toBe(true);
+    expect(token?.amb?.validators?.addresses[0]).toBe(LONG_VALIDATORS[0]);
+    expect(token?.amb?.validators?.addresses).not.toEqual([OWNER, OWNER]);
+    expect(token?.amb?.validators?.count).toBe("2");
+    expect(token?.amb?.validators?.owner).toBe(OWNER);
+    expect(token?.amb?.validators?.interfacesVersion).toBe("1.2.3");
+    expect(token?.amb?.bridgeMode).toBe("0xb1516c26");
+    expect(token?.amb?.bridgeInterfacesVersion).toBe("3.3.0");
+    expect(token?.amb?.decimalShift).toBe("8");
+    expect(token?.owner).toBe(OWNER);
+    expect(token?.gasLimitManager).toBe(getAddress(GAS_LIMIT_MANAGER));
+    expect(token?.forwardingRulesManager).toBe(getAddress(FORWARDING_RULES_MANAGER));
+    expect(token?.tokenFactory).toBeNull();
+    expect(JSON.stringify(info)).not.toMatch(/apikey|private key/i);
+  });
+
   it("registers both tools as research reads and leaves wallet tools unsigned", () => {
     const schemas = new Map<string, z.ZodObject<z.ZodRawShape>>();
     const server = {
@@ -615,9 +950,18 @@ describe("omnibridge research tools", () => {
     expect(infoTool?.description).toMatch(/messageHash/);
     expect(infoTool?.description).toMatch(/storedByteLength/);
     expect(infoTool?.description).toMatch(/feeManagerMode/);
+    expect(infoTool?.description).toMatch(/owner/);
+    expect(infoTool?.description).toMatch(/feeManager\(\)/);
+    expect(infoTool?.description).toMatch(/gasLimitManager/);
+    expect(infoTool?.description).toMatch(/tokenFactory/);
+    expect(infoTool?.description).toMatch(/bridgeMode/);
+    expect(infoTool?.description).toMatch(/numAffirmationsSigned/);
+    expect(infoTool?.description).toMatch(/messageFixed/);
     const lookupTool = meta.find((row) => row.name === "bridged_token_lookup");
     expect(lookupTool?.description).toMatch(/maxAvailablePerTx/);
     expect(lookupTool?.description).toMatch(/getFee/);
+    expect(lookupTool?.description).toMatch(/registration/);
+    expect(lookupTool?.description).toMatch(/not the PulseChain e\*/);
     expect(Object.keys(schemas.get("omnibridge_info")?.shape ?? {})).toEqual([
       "messageId",
     ]);

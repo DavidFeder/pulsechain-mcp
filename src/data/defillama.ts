@@ -127,6 +127,35 @@ export function buildDefiLlamaCoinChartUrl(
   return url.toString();
 }
 
+/** Stablecoin chain rows live on a different host from chain TVL. */
+export const DEFILLAMA_STABLECOINS_API_BASE =
+  "https://stablecoins.llama.fi" as const;
+
+/**
+ * Ethereum DEX overview. Chart arrays are excluded at the request.
+ * Protocol rows in the body are not copied into the tool result.
+ */
+export function buildDefiLlamaDexOverviewUrl(
+  chain: string = DEFILLAMA_ETHEREUM_CHAIN,
+  base: string = DEFILLAMA_API_BASE,
+): string {
+  return `${base.replace(/\/$/, "")}/overview/dexs/${encodeURIComponent(chain)}?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true`;
+}
+
+/** Ethereum fees overview. Not a gas quote and not a transaction. */
+export function buildDefiLlamaFeesOverviewUrl(
+  chain: string = DEFILLAMA_ETHEREUM_CHAIN,
+  base: string = DEFILLAMA_API_BASE,
+): string {
+  return `${base.replace(/\/$/, "")}/overview/fees/${encodeURIComponent(chain)}?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true`;
+}
+
+export function buildDefiLlamaStablecoinChainsUrl(
+  base: string = DEFILLAMA_STABLECOINS_API_BASE,
+): string {
+  return `${base.replace(/\/$/, "")}/stablecoinchains`;
+}
+
 // ---------------------------------------------------------------------------
 // Normalization (pure / unit-testable)
 // ---------------------------------------------------------------------------
@@ -606,6 +635,30 @@ export function normalizeHistoricalChainTvl(
   return rows.slice(-cap);
 }
 
+export interface EthereumDefiLlamaDexSection {
+  volume_24h: number | null;
+  volume_previous_24h: number | null;
+  volume_7d: number | null;
+  change_1d: number | null;
+  source: "defillama";
+  note: string;
+}
+
+export interface EthereumDefiLlamaFeesSection {
+  fees_24h: number | null;
+  fees_previous_24h: number | null;
+  fees_7d: number | null;
+  change_1d: number | null;
+  source: "defillama";
+  note: string;
+}
+
+export interface EthereumStablecoinSection {
+  circulating_usd: number | null;
+  source: "defillama";
+  note: string;
+}
+
 export interface EthereumMarketOverview {
   chain: "ethereum";
   chainId: 1;
@@ -622,6 +675,9 @@ export interface EthereumMarketOverview {
   tx_count: null;
   top_gainers: [];
   top_losers: [];
+  defillama_dex: EthereumDefiLlamaDexSection | null;
+  defillama_fees: EthereumDefiLlamaFeesSection | null;
+  stablecoins: EthereumStablecoinSection | null;
   method: string;
   confidence: "medium" | "low";
   advisory: true;
@@ -631,19 +687,77 @@ export interface EthereumMarketOverview {
 }
 
 const ETHEREUM_MARKET_NOTE =
-  "TVL is a DefiLlama estimate. Volume, pair counts, PLS price, and gainers are PulseX fields and are not filled in for Ethereum.";
+  "TVL is a DefiLlama estimate. PulseX volume, pair counts, PLS price, and gainers are not filled. Separate defillama_dex, defillama_fees, and stablecoins sections are DefiLlama figures, not PulseX, and are not the volume_24h field.";
+
+const DEFILLAMA_DEX_NOTE =
+  "DefiLlama Ethereum DEX volume, not PulseX, and not the volume_24h field.";
+
+const DEFILLAMA_FEES_NOTE =
+  "DefiLlama Ethereum fees, not a gas quote and not a transaction.";
+
+const DEFILLAMA_STABLECOIN_NOTE =
+  "USD-pegged circulating stablecoin supply on Ethereum from DefiLlama. Other currency pegs are not included.";
+
+const ETHEREUM_MARKET_METHOD =
+  "DefiLlama /v2/chains Ethereum row, /v2/historicalChainTvl/Ethereum, overview/dexs/Ethereum, overview/fees/Ethereum, and stablecoins.llama.fi/stablecoinchains. PulseX volume, pair counts, PLS price, and gainers are not filled.";
+
+/** Finite API numbers only. Missing and non-finite values are null. A real 0 stays 0. */
+function finiteOverviewField(body: unknown, key: string): number | null {
+  const rec = asRecord(body);
+  if (!rec) return null;
+  return numOrNull(rec[key]);
+}
+
+function normalizeEthereumDexSection(body: unknown): EthereumDefiLlamaDexSection {
+  return {
+    volume_24h: finiteOverviewField(body, "total24h"),
+    volume_previous_24h: finiteOverviewField(body, "total48hto24h"),
+    volume_7d: finiteOverviewField(body, "total7d"),
+    change_1d: finiteOverviewField(body, "change_1d"),
+    source: "defillama",
+    note: DEFILLAMA_DEX_NOTE,
+  };
+}
+
+function normalizeEthereumFeesSection(
+  body: unknown,
+): EthereumDefiLlamaFeesSection {
+  return {
+    fees_24h: finiteOverviewField(body, "total24h"),
+    fees_previous_24h: finiteOverviewField(body, "total48hto24h"),
+    fees_7d: finiteOverviewField(body, "total7d"),
+    change_1d: finiteOverviewField(body, "change_1d"),
+    source: "defillama",
+    note: DEFILLAMA_FEES_NOTE,
+  };
+}
+
+/** USD peg only. Other pegged* keys are not summed. */
+function normalizeEthereumStablecoins(body: unknown): EthereumStablecoinSection {
+  const row = findNamedChainRow(body, DEFILLAMA_ETHEREUM_CHAIN);
+  const totals = row ? asRecord(row.totalCirculatingUSD) : null;
+  return {
+    circulating_usd: totals ? numOrNull(totals.peggedUSD) : null,
+    source: "defillama",
+    note: DEFILLAMA_STABLECOIN_NOTE,
+  };
+}
 
 /**
- * Ethereum chain TVL from the public DefiLlama API.
- * Missing rows stay null. PulseX volume and gainers are not invented.
+ * Ethereum chain TVL from the public DefiLlama API, plus separate DEX,
+ * fees, and USD-stablecoin sections. A failed section stays null and does
+ * not clear TVL. PulseX volume and gainers are not invented.
  */
 export async function getEthereumMarketOverview(
   config: Pick<AppConfig, "httpTimeoutMs">,
   options: DefiLlamaFetchOptions = {},
 ): Promise<EthereumMarketOverview> {
-  const [chains, history] = await Promise.all([
+  const [chains, history, dex, fees, stables] = await Promise.all([
     defillamaGetJson(buildDefiLlamaChainsUrl(), config, options),
     defillamaGetJson(buildDefiLlamaHistoricalChainTvlUrl(), config, options),
+    defillamaGetJson(buildDefiLlamaDexOverviewUrl(), config, options),
+    defillamaGetJson(buildDefiLlamaFeesOverviewUrl(), config, options),
+    defillamaGetJson(buildDefiLlamaStablecoinChainsUrl(), config, options),
   ]);
   const row = chains.ok
     ? findNamedChainRow(chains.body, DEFILLAMA_ETHEREUM_CHAIN)
@@ -671,8 +785,10 @@ export async function getEthereumMarketOverview(
     tx_count: null,
     top_gainers: [],
     top_losers: [],
-    method:
-      "DefiLlama /v2/chains Ethereum row and /v2/historicalChainTvl/Ethereum",
+    defillama_dex: dex.ok ? normalizeEthereumDexSection(dex.body) : null,
+    defillama_fees: fees.ok ? normalizeEthereumFeesSection(fees.body) : null,
+    stablecoins: stables.ok ? normalizeEthereumStablecoins(stables.body) : null,
+    method: ETHEREUM_MARKET_METHOD,
     confidence: row && daily.length > 0 ? "medium" : "low",
     advisory: true,
     source: "defillama",

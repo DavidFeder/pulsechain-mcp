@@ -176,7 +176,8 @@ export function registerDexScreenerTools(
     name: "dexscreener_tokens",
     description:
       "Get DexScreener pairs for one or more token addresses (comma-separated or array, max 30). " +
-      "chainId defaults to pulsechain." +
+      "chainId defaults to pulsechain. Optional includeOrders=true also reads public orders for at most the first 5 addresses. " +
+      "Omit includeOrders or pass false and the result stays tokens and pairs only. A failed order read does not drop pairs." +
       CHAIN_NOTE,
     category: "analytics",
     inputSchema: {
@@ -188,6 +189,12 @@ export function registerDexScreenerTools(
         .describe("Token address(es): array or comma-separated 0x strings"),
       chain: dexChainField,
       chainId: chainIdSchema.optional(),
+      includeOrders: z
+        .boolean()
+        .optional()
+        .describe(
+          "When true, also read GET /orders/v1 for at most the first 5 token addresses. Omit or false returns tokens and pairs only.",
+        ),
     },
     handler: async (args, cfg) => {
       let tokens: string[];
@@ -202,6 +209,7 @@ export function registerDexScreenerTools(
       }
       const result = await getDexScreenerTokens(cfg, tokens, {
         chainId: resolveDexScreenerChainId(args),
+        includeOrders: args.includeOrders === true,
       });
       return ok(result);
     },
@@ -211,6 +219,7 @@ export function registerDexScreenerTools(
     name: "dexscreener_boosts_latest",
     description:
       "Latest DexScreener token boosts (promoted tokens). Defaults to PulseChain-only. " +
+      "Optional ranking=top reads /token-boosts/top/v1. Omit ranking or pass latest and the call stays /token-boosts/latest/v1 with the same shape as before. " +
       "Optional market-intel signal; not a recommendation. Fail-soft on upstream errors." +
       CHAIN_NOTE,
     category: "analytics",
@@ -218,11 +227,18 @@ export function registerDexScreenerTools(
       chain: dexChainField,
       chainId: chainIdSchema.optional(),
       pulsechainOnly: z.boolean().default(true),
+      ranking: z
+        .enum(["latest", "top"])
+        .optional()
+        .describe(
+          "Boost list. Omit or latest uses /token-boosts/latest/v1. top uses /token-boosts/top/v1. Chain filtering is unchanged.",
+        ),
     },
     handler: async (args, cfg) => {
       const result = await getDexScreenerBoostsLatest(cfg, {
         chainId: resolveDexScreenerChainId(args),
         pulsechainOnly: args.pulsechainOnly !== false,
+        ...(args.ranking === "top" ? { ranking: "top" as const } : {}),
       });
       return ok(result);
     },
@@ -232,6 +248,7 @@ export function registerDexScreenerTools(
     name: "dexscreener_profiles_latest",
     description:
       "Latest DexScreener token profiles. Defaults to PulseChain-only. " +
+      "Optional feed=community_takeovers or feed=ads reads those public feeds. Omit feed or pass profiles and the result stays { profiles }. " +
       "Fail-soft on upstream errors." +
       CHAIN_NOTE,
     category: "analytics",
@@ -239,11 +256,22 @@ export function registerDexScreenerTools(
       chain: dexChainField,
       chainId: chainIdSchema.optional(),
       pulsechainOnly: z.boolean().default(true),
+      feed: z
+        .enum(["profiles", "community_takeovers", "ads"])
+        .optional()
+        .describe(
+          "Profile feed. Omit or profiles uses /token-profiles/latest/v1 and returns { profiles }. community_takeovers and ads use those public feeds. Chain filtering is unchanged.",
+        ),
     },
     handler: async (args, cfg) => {
+      const feed =
+        args.feed === "community_takeovers" || args.feed === "ads"
+          ? args.feed
+          : undefined;
       const result = await getDexScreenerProfilesLatest(cfg, {
         chainId: resolveDexScreenerChainId(args),
         pulsechainOnly: args.pulsechainOnly !== false,
+        ...(feed ? { feed } : {}),
       });
       return ok(result);
     },
