@@ -17,6 +17,32 @@ export const PULSECHAIN_NATIVE_SYMBOL = "PLS" as const;
 export const PULSECHAIN_NATIVE_DECIMALS = 18 as const;
 
 /**
+ * Ethereum mainnet. Used only by explicit `chain=ethereum` research reads.
+ * PulseChain RPC resolution does not consult these values.
+ */
+export const ETHEREUM_CHAIN_ID = 1 as const;
+export const ETHEREUM_NATIVE_SYMBOL = "ETH" as const;
+export const ETHEREUM_NATIVE_DECIMALS = 18 as const;
+
+/**
+ * Public Ethereum mainnet RPC defaults. Applied only when an Ethereum read
+ * runs and `ETHEREUM_RPC_URLS` / `ETHEREUM_RPC_URL` did not supply a list.
+ * `https://ethereum-rpc.publicnode.com` answers `eth_chainId` 1.
+ */
+export const DEFAULT_ETHEREUM_RPC_URLS = [
+  "https://ethereum-rpc.publicnode.com",
+  "https://ethereum.publicnode.com",
+] as const;
+
+/**
+ * Blockscout Ethereum mainnet REST API (Etherscan `module`/`action` compatible).
+ * Works without an API key. Override with `ETHEREUM_EXPLORER_API`.
+ * Hosts that require a key (Etherscan, for example) also need
+ * `ETHEREUM_EXPLORER_API_KEY`.
+ */
+export const DEFAULT_ETHEREUM_EXPLORER_API = "https://eth.blockscout.com/api";
+
+/**
  * Default ordered mainnet RPC list.
  * Official `https://rpc.pulsechain.com` is first. It is the PulseChain
  * execution endpoint and answers `eth_chainId` 369.
@@ -126,7 +152,7 @@ export const DEFAULT_TESTNET_PULSEX_SUBGRAPH_V2 =
 export const DEFAULT_LOG_LEVEL = "info" as const;
 
 export const SERVER_NAME = "pulsechain-mcp";
-export const SERVER_VERSION = "1.1.0";
+export const SERVER_VERSION = "1.2.0";
 
 /**
  * Cap on array elements plus object members in one `tools/call` arguments
@@ -476,6 +502,10 @@ export const RO_RESEARCH_GUIDANCE = {
       "pulseswap_quote = multi-DEX advisory; pulsex_quote = PulseX router getAmountsOut only. None execute swaps.",
     ranking:
       "get_top_tokens / get_top_pairs include origin labels + liquidity demotion. Raw pulsex_top_* also label catalogued sides but skip free-tier demotion.",
+    ethereum:
+      "get_balance with chain=ethereum for an Ethereum balance. get_token_info crossChain=true compares the same address with no RPC (state-fork, bridged e*, pHEX exception). blockscout_event_logs chain=ethereum is eth_getLogs (max 5000 blocks, 200 logs). Research only. No signing. ETHEREUM_* is optional.",
+    bridge:
+      "omnibridge_info lists https://bridge.pulsechain.com mediators. bridged_token_lookup returns both addresses and the label bridged via OmniBridge. Research only. No relay or signing. PulseChain RPC is enough. If Ethereum RPC is not configured, the payload says so.",
   },
   knownMajorPairsNote:
     "Curated major pairs are address follow-ups for dexscreener_pair only — re-verified live; never invented as search rows. Top subgraph pool by reserve may differ from the curated major.",

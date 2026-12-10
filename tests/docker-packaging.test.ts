@@ -176,12 +176,12 @@ describe("Docker packaging (v0.1.20 shipped artifacts)", () => {
     expect(out).not.toMatch(/(^|\/)\.env\.wallet(\s|$)/);
   }, 30_000);
 
-  it("version surfaces are 1.1.0", () => {
+  it("version surfaces are 1.2.0", () => {
     const pkg = JSON.parse(read("package.json")) as { version: string };
-    expect(pkg.version).toBe("1.1.0");
-    expect(SERVER_VERSION).toBe("1.1.0");
-    expect(read("docker-compose.yml")).toMatch(/pulsechain-mcp:1\.1\.0/);
-    expect(read("server.json")).toMatch(/"version": "1\.1\.0"/);
+    expect(pkg.version).toBe("1.2.0");
+    expect(SERVER_VERSION).toBe("1.2.0");
+    expect(read("docker-compose.yml")).toMatch(/pulsechain-mcp:1\.2\.0/);
+    expect(read("server.json")).toMatch(/"version": "1\.2\.0"/);
   });
 });
 

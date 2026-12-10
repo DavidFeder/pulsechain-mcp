@@ -14,6 +14,8 @@ Sending PLS and swaps on PulseX/Piteas have been successful.
 - Smart contract reviews and creation
 - Swap quotes/prices and executions
 - Encrypted agent wallets — send PLS and other tokens to a wallet your agent can control
+- Optional Ethereum mainnet research reads (no signing)
+- Optional OmniBridge research reads (`omnibridge_info`, `bridged_token_lookup`; no relay or signing)
 
 ## Security
 
@@ -91,6 +93,21 @@ Defaults are enough for mainnet research. Add only the variables you need to the
 | `AGENT_WALLET_ENABLED` | `false` (default, research-only) or `true` to sign. |
 | `AGENT_WALLET_MASTER_KEY` | Required only when wallets are on. Do not put it in host config. From a source checkout, use `scripts/start-wallet-mcp.mjs` and a gitignored `.env.wallet`. |
 | `AGENT_WALLET_DIR` | Wallet files. Default `./data/wallets`. One process, one directory. |
+
+### Ethereum research (optional)
+
+Reads only. No signing, quotes, or wallet actions on Ethereum. Leave these unset and PulseChain stays the only chain the defaults touch. Pass `"chain": "ethereum"` on `get_balance`, `get_token_balance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction`, `get_transaction_history`, `get_token_transfers`, `get_gas_price`, `estimate_gas`, and `blockscout_event_logs`. `get_token_info` with `"crossChain": true` compares the same address without an RPC.
+
+Example prompts: `get_balance` for `0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045` with `chain` `ethereum`. `get_token_info` for `0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39` with `crossChain` true (pHEX vs eHEX). `omnibridge_info`. `bridged_token_lookup` for `0x02DcdD04e3F455D838cd1249292C58f3B79e3C3C`. `blockscout_event_logs` with `chain` `ethereum` and a tight `fromBlock` / `toBlock` (max 5000 blocks).
+
+`omnibridge_info` and `bridged_token_lookup` read the official bridge.pulsechain.com mediators. They are research-only (no relay or signing) and work with PulseChain RPC alone. Ethereum mediator live fields appear only when `ETHEREUM_RPC_URLS` or `ETHEREUM_RPC_URL` is set.
+
+| Variable | What it does |
+| --- | --- |
+| `ETHEREUM_RPC_URLS` | Ordered Ethereum RPC list. Unset uses `https://ethereum-rpc.publicnode.com`, then `https://ethereum.publicnode.com`. |
+| `ETHEREUM_RPC_URL` | Legacy single RPC. Prepended when set. |
+| `ETHEREUM_EXPLORER_API` | Etherscan-compatible API. Default `https://eth.blockscout.com/api` (no key). |
+| `ETHEREUM_EXPLORER_API_KEY` | Secret. Only if that explorer host requires a key. |
 
 Do not set `HTTP_TRANSPORT_PORT` for stdio hosts. `npx` installs the published tarball (it already contains `dist/` and does not run the git `prepare` build).
 

@@ -38,6 +38,19 @@ PULSECHAIN_NETWORK=testnet
 
 PulseChainStats **website** stats are not scraped — only its public JSON-RPC is used.
 
+### Ethereum research (optional)
+
+Separate from the PulseChain list. These variables are not required for normal PulseChain use. Unset `ETHEREUM_*` does not change PulseChain RPC, explorer, health, or default tool results. A tool call with `chain=ethereum` is research-only (chain id 1, native ETH). It does not sign, quote, prepare, or use the wallet. `omnibridge_info` and `bridged_token_lookup` also run with PulseChain RPC alone.
+
+| Variable | Default when an Ethereum read runs | Notes |
+|----------|-------------------------------------|--------|
+| `ETHEREUM_RPC_URLS` | `https://ethereum-rpc.publicnode.com`, then `https://ethereum.publicnode.com` | Ordered failover. Not used for PulseChain. |
+| `ETHEREUM_RPC_URL` | prepended when set | Legacy single URL |
+| `ETHEREUM_EXPLORER_API` | `https://eth.blockscout.com/api` | Etherscan-compatible. The default Blockscout host works without a key. |
+| `ETHEREUM_EXPLORER_API_KEY` | unset | Secret. Send only if your explorer host requires `apikey`. |
+
+`get_rpc_health` and `pulsechain_health` include an `ethereum` section only when an `ETHEREUM_*` variable is set. When none are set, those payloads stay PulseChain-only. `blockscout_event_logs` with `chain=ethereum` is `eth_getLogs` (max 5000 blocks). `get_gas_price` then includes base fee, priority fee, and a short fee history. `estimate_gas` is `eth_estimateGas` and does not send. `read_contract` `calls` batches up to 20 reads through Multicall3. `get_token_info` `crossChain=true` is the same-address comparison and does not need an RPC. `omnibridge_info` and `bridged_token_lookup` read the official bridge.pulsechain.com mediators with PulseChain RPC alone and do not relay or sign.
+
 ---
 
 ## Environment variables (summary)
@@ -61,6 +74,10 @@ Copy [`.env.example`](../.env.example) → `.env`. Dedicated wallet process: [`.
 | `SWITCH_API_KEY` | empty | Operator-gated Switch only |
 | `HTTP_TRANSPORT_PORT` | empty | If set: HTTP-only (breaks stdio hosts) |
 | `LOG_LEVEL` | `info` | stderr only |
+| `ETHEREUM_RPC_URLS` | public Ethereum list on an Ethereum read | Research-only. Does not replace `PULSECHAIN_RPC_URLS` |
+| `ETHEREUM_RPC_URL` | prepended when set | Legacy single Ethereum RPC |
+| `ETHEREUM_EXPLORER_API` | `https://eth.blockscout.com/api` | No key required for that default |
+| `ETHEREUM_EXPLORER_API_KEY` | empty | Secret. Only when the explorer host requires it |
 
 When `PULSECHAIN_NETWORK=testnet` and explorer/subgraph env vars are unset, the server uses official testnet v4 hosts (`api.scan.v4.testnet.pulsechain.com`, `graph.v4.testnet.pulsechain.com`). `pulsechain_health` and `pulsechain://chain/config` still report `networkMismatch` if you point testnet at the mainnet hosts.
 

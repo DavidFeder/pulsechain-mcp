@@ -1,0 +1,502 @@
+/**
+ * Research-only reads for the official PulseChain OmniBridge
+ * (https://bridge.pulsechain.com). No relay, signing, or bridge transactions.
+ *
+ * Token mapping uses the PulseChain home mediator. The Ethereum mediator's
+ * bridgedTokenAddress is a different contract and is not the PulseChain e* token.
+ */
+
+import {
+  decodeFunctionResult,
+  encodeFunctionData,
+  getAddress,
+  isAddressEqual,
+  parseAbi,
+  zeroAddress,
+  type Address,
+  type Hex,
+  type PublicClient,
+} from "viem";
+import {
+  BRIDGED_DAI_ADDRESS,
+  BRIDGED_WETH_ADDRESS,
+  EHEX_ADDRESS,
+  EWBTC_ADDRESS,
+  FORK_DAI_ADDRESS,
+  FORK_USDT_ADDRESS,
+  FORK_WETH_ADDRESS,
+  HEX_ADDRESS,
+  PWBTC_ADDRESS,
+  USDC_FROM_ETH_ADDRESS,
+  USDT_FROM_ETH_ADDRESS,
+} from "../constants.js";
+import type { AppConfig } from "../types.js";
+import { ETHEREUM_USDC_ADDRESS } from "./researchChain.js";
+import {
+  chainIdForConfig,
+  getPublicClient,
+  getVerifiedEthereumClient,
+} from "./rpc.js";
+
+export const OMNIBRIDGE_URL = "https://bridge.pulsechain.com";
+
+export const ETHEREUM_RPC_NOT_CONFIGURED =
+  "Ethereum RPC is not configured (ETHEREUM_RPC_URLS and ETHEREUM_RPC_URL are unset). PulseChain OmniBridge reads do not need it.";
+
+/** EIP-1967 implementation slot. These mediators leave it empty. */
+const EIP1967_IMPL_SLOT =
+  "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc" as const;
+
+const MEDIATOR_ABI = parseAbi([
+  "function implementation() view returns (address)",
+  "function upgradeabilityOwner() view returns (address)",
+  "function mediatorContractOnOtherSide() view returns (address)",
+  "function bridgeContract() view returns (address)",
+  "function isInitialized() view returns (bool)",
+  "function getBridgeMode() view returns (bytes4)",
+  "function homeTokenAddress(address) view returns (address)",
+  "function foreignTokenAddress(address) view returns (address)",
+  "function dailyLimit(address) view returns (uint256)",
+  "function executionDailyLimit(address) view returns (uint256)",
+  "function minPerTx(address) view returns (uint256)",
+  "function maxPerTx(address) view returns (uint256)",
+  "function isTokenRegistered(address) view returns (bool)",
+]);
+
+export const OMNIBRIDGE_MEDIATORS = [
+  {
+    role: "ethereum_token",
+    name: "Ethereum token mediator (ForeignOmnibridge)",
+    chain: "ethereum",
+    chainId: 1,
+    address: getAddress("0x1715a3E4A142d8b698131108995174F37aEBA10D"),
+  },
+  {
+    role: "pulsechain_token",
+    name: "PulseChain token mediator (HomeOmnibridge)",
+    chain: "pulsechain",
+    chainId: 369,
+    address: getAddress("0x4fD0aaa7506f3d9cB8274bdB946Ec42A1b8751Ef"),
+  },
+  {
+    role: "ethereum_pls",
+    name: "Ethereum PLS mediator",
+    chain: "ethereum",
+    chainId: 1,
+    address: getAddress("0xe20E337DB2a00b1C37139c873B92a0AAd3F468bF"),
+  },
+  {
+    role: "pulsechain_pls",
+    name: "PulseChain PLS mediator",
+    chain: "pulsechain",
+    chainId: 369,
+    address: getAddress("0x0e18d0d556b652794EF12Bf68B2dC857EF5f3996"),
+  },
+] as const;
+
+/** Curated major e* pairs. Used when the home mediator does not answer. */
+export const BRIDGED_TOKEN_CATALOG = [
+  {
+    label: "eWETH",
+    ethereum: getAddress(FORK_WETH_ADDRESS),
+    pulsechain: getAddress(BRIDGED_WETH_ADDRESS),
+  },
+  {
+    label: "eDAI",
+    ethereum: getAddress(FORK_DAI_ADDRESS),
+    pulsechain: getAddress(BRIDGED_DAI_ADDRESS),
+  },
+  {
+    label: "eUSDC",
+    ethereum: getAddress(ETHEREUM_USDC_ADDRESS),
+    pulsechain: getAddress(USDC_FROM_ETH_ADDRESS),
+  },
+  {
+    label: "eUSDT",
+    ethereum: getAddress(FORK_USDT_ADDRESS),
+    pulsechain: getAddress(USDT_FROM_ETH_ADDRESS),
+  },
+  {
+    label: "eWBTC",
+    ethereum: getAddress(PWBTC_ADDRESS),
+    pulsechain: getAddress(EWBTC_ADDRESS),
+  },
+  {
+    label: "eHEX",
+    ethereum: getAddress(HEX_ADDRESS),
+    pulsechain: getAddress(EHEX_ADDRESS),
+  },
+] as const;
+
+const HOME_TOKEN_MEDIATOR = OMNIBRIDGE_MEDIATORS[1].address;
+
+const BRIDGE_LABEL = "bridged via OmniBridge";
+
+type MediatorSpec = (typeof OMNIBRIDGE_MEDIATORS)[number];
+
+export interface MediatorStatus {
+  role: MediatorSpec["role"];
+  name: string;
+  chain: "ethereum" | "pulsechain";
+  chainId: number;
+  address: Address;
+  official: true;
+  live: boolean;
+  unavailableReason?: string;
+  proxy?: boolean;
+  proxyKind?: string;
+  implementation?: Address | null;
+  eip1967Proxy?: boolean | null;
+  upgradeabilityOwner?: Address | null;
+  mediatorContractOnOtherSide?: Address | null;
+  bridgeContract?: Address | null;
+  initialized?: boolean | null;
+  bridgeMode?: string | null;
+}
+
+function shortError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.length > 280 ? `${msg.slice(0, 280)}…` : msg;
+}
+
+function nonZero(addr: string | null | undefined): Address | null {
+  if (!addr) return null;
+  try {
+    const checksummed = getAddress(addr);
+    return isAddressEqual(checksummed, zeroAddress) ? null : checksummed;
+  } catch {
+    return null;
+  }
+}
+
+function catalogFor(address: Address) {
+  const hit = BRIDGED_TOKEN_CATALOG.find(
+    (pair) =>
+      isAddressEqual(pair.ethereum, address) ||
+      isAddressEqual(pair.pulsechain, address),
+  );
+  return hit ?? null;
+}
+
+async function callView<T>(
+  client: PublicClient,
+  to: Address,
+  functionName: string,
+  args?: readonly unknown[],
+): Promise<T> {
+  const data = encodeFunctionData({
+    abi: MEDIATOR_ABI,
+    functionName: functionName as never,
+    args: args as never,
+  });
+  const result = await client.call({ to, data });
+  if (!result.data || result.data === "0x") {
+    throw new Error(`${functionName} returned empty data`);
+  }
+  return decodeFunctionResult({
+    abi: MEDIATOR_ABI,
+    functionName: functionName as never,
+    data: result.data,
+  }) as T;
+}
+
+async function tryView<T>(
+  client: PublicClient,
+  to: Address,
+  functionName: string,
+  args?: readonly unknown[],
+): Promise<T | undefined> {
+  const result = await tryViewResult<T>(client, to, functionName, args);
+  return result.ok ? result.value : undefined;
+}
+
+async function tryViewResult<T>(
+  client: PublicClient,
+  to: Address,
+  functionName: string,
+  args?: readonly unknown[],
+): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+  try {
+    return { ok: true, value: await callView<T>(client, to, functionName, args) };
+  } catch (err) {
+    return { ok: false, error: shortError(err) };
+  }
+}
+
+async function readMediator(
+  client: PublicClient,
+  spec: MediatorSpec,
+): Promise<MediatorStatus> {
+  const address = spec.address;
+  const implementation = nonZero(
+    await tryView<Address>(client, address, "implementation"),
+  );
+  const owner = nonZero(
+    await tryView<Address>(client, address, "upgradeabilityOwner"),
+  );
+  const otherSide = nonZero(
+    await tryView<Address>(client, address, "mediatorContractOnOtherSide"),
+  );
+  const bridge = nonZero(
+    await tryView<Address>(client, address, "bridgeContract"),
+  );
+  const initialized = await tryView<boolean>(client, address, "isInitialized");
+  const mode = await tryView<Hex>(client, address, "getBridgeMode");
+  let eip1967Proxy: boolean | null;
+  try {
+    const slot = await client.getStorageAt({
+      address,
+      slot: EIP1967_IMPL_SLOT,
+    });
+    eip1967Proxy = slot ? nonZero(getAddress(`0x${slot.slice(-40)}`)) !== null : false;
+  } catch {
+    eip1967Proxy = null;
+  }
+  const live = Boolean(implementation || otherSide || bridge || initialized !== undefined);
+  const proxy = Boolean(implementation) || eip1967Proxy === true;
+  let proxyKind = "not detected";
+  if (eip1967Proxy) proxyKind = "eip1967";
+  else if (implementation) proxyKind = "upgradeable implementation()";
+  else if (eip1967Proxy === false) proxyKind = "not a proxy";
+  return {
+    role: spec.role,
+    name: spec.name,
+    chain: spec.chain,
+    chainId: spec.chainId,
+    address,
+    official: true,
+    live,
+    unavailableReason: live
+      ? undefined
+      : "Mediator view calls failed on this RPC.",
+    proxy: live ? proxy : undefined,
+    proxyKind: live ? proxyKind : undefined,
+    implementation: live ? implementation : undefined,
+    eip1967Proxy: live ? eip1967Proxy : undefined,
+    upgradeabilityOwner: live ? owner : undefined,
+    mediatorContractOnOtherSide: live ? otherSide : undefined,
+    bridgeContract: live ? bridge : undefined,
+    initialized: live ? (initialized ?? null) : undefined,
+    bridgeMode: live ? (mode ?? null) : undefined,
+  };
+}
+
+function staticMediator(
+  spec: MediatorSpec,
+  unavailableReason: string,
+): MediatorStatus {
+  return {
+    role: spec.role,
+    name: spec.name,
+    chain: spec.chain,
+    chainId: spec.chainId,
+    address: spec.address,
+    official: true,
+    live: false,
+    unavailableReason,
+  };
+}
+
+export async function omnibridgeInfo(config: AppConfig) {
+  const pulseClient = getPublicClient(config);
+  const byRole = new Map<MediatorSpec["role"], MediatorStatus>();
+  for (const spec of OMNIBRIDGE_MEDIATORS) {
+    if (spec.chain === "pulsechain") {
+      byRole.set(spec.role, await readMediator(pulseClient, spec));
+    }
+  }
+  const ethSpecs = OMNIBRIDGE_MEDIATORS.filter((spec) => spec.chain === "ethereum");
+  if (!config.ethereumConfigured) {
+    for (const spec of ethSpecs) {
+      byRole.set(spec.role, staticMediator(spec, ETHEREUM_RPC_NOT_CONFIGURED));
+    }
+  } else {
+    try {
+      const ethClient = await getVerifiedEthereumClient(config);
+      for (const spec of ethSpecs) {
+        byRole.set(spec.role, await readMediator(ethClient, spec));
+      }
+    } catch (err) {
+      const reason = shortError(err);
+      for (const spec of ethSpecs) {
+        byRole.set(spec.role, staticMediator(spec, reason));
+      }
+    }
+  }
+  const mediators = OMNIBRIDGE_MEDIATORS.map((spec) => {
+    const row = byRole.get(spec.role);
+    if (!row) throw new Error(`missing mediator status for ${spec.role}`);
+    return row;
+  });
+  return {
+    researchOnly: true as const,
+    signing: false as const,
+    relay: false as const,
+    officialUrl: OMNIBRIDGE_URL,
+    note:
+      "Official PulseChain OmniBridge used by https://bridge.pulsechain.com. " +
+      "Research read only. This server does not relay, sign, or send bridge transactions. " +
+      (config.network === "testnet"
+        ? "These mediator addresses are mainnet. This server's network is testnet."
+        : "Mediator addresses are Ethereum mainnet (chain 1) and PulseChain mainnet (chain 369)."),
+    serverChainId: chainIdForConfig(config),
+    ethereumRpcConfigured: Boolean(config.ethereumConfigured),
+    mediators,
+  };
+}
+
+async function readLimits(client: PublicClient, token: Address) {
+  const daily = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "dailyLimit", [token]);
+  const execution = await tryView<bigint>(
+    client,
+    HOME_TOKEN_MEDIATOR,
+    "executionDailyLimit",
+    [token],
+  );
+  const min = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "minPerTx", [token]);
+  const max = await tryView<bigint>(client, HOME_TOKEN_MEDIATOR, "maxPerTx", [token]);
+  const registered = await tryView<boolean>(
+    client,
+    HOME_TOKEN_MEDIATOR,
+    "isTokenRegistered",
+    [token],
+  );
+  if (
+    daily === undefined &&
+    execution === undefined &&
+    min === undefined &&
+    max === undefined &&
+    registered === undefined
+  ) {
+    return null;
+  }
+  return {
+    token,
+    mediator: HOME_TOKEN_MEDIATOR,
+    isTokenRegistered: registered ?? null,
+    dailyLimit: daily?.toString() ?? null,
+    executionDailyLimit: execution?.toString() ?? null,
+    minPerTx: min?.toString() ?? null,
+    maxPerTx: max?.toString() ?? null,
+    note: "Contract views on the PulseChain token mediator. Not a fee quote and not a transaction.",
+  };
+}
+
+export async function bridgedTokenLookup(config: AppConfig, address: string) {
+  const query = getAddress(address);
+  const catalog = catalogFor(query);
+  const client = getPublicClient(config);
+  let onChainError: string | undefined;
+  let foreign: Address | null = null;
+  let home: Address | null = null;
+  try {
+    const foreignRes = await tryViewResult<Address>(
+      client,
+      HOME_TOKEN_MEDIATOR,
+      "foreignTokenAddress",
+      [query],
+    );
+    const homeRes = await tryViewResult<Address>(
+      client,
+      HOME_TOKEN_MEDIATOR,
+      "homeTokenAddress",
+      [query],
+    );
+    if (!foreignRes.ok && !homeRes.ok) {
+      onChainError = foreignRes.error;
+    }
+    foreign = foreignRes.ok ? nonZero(foreignRes.value) : null;
+    home = homeRes.ok ? nonZero(homeRes.value) : null;
+  } catch (err) {
+    onChainError = shortError(err);
+  }
+
+  let ethereum: Address | null = null;
+  let pulsechain: Address | null = null;
+  let queriedRole: "ethereum_original" | "pulsechain_bridged" | null = null;
+  let source: "home_mediator" | "catalog" | "none" = "none";
+  let ambiguous = false;
+  if (foreign && home) {
+    ambiguous = true;
+  } else if (foreign) {
+    pulsechain = query;
+    ethereum = foreign;
+    queriedRole = "pulsechain_bridged";
+    source = "home_mediator";
+  } else if (home) {
+    ethereum = query;
+    pulsechain = home;
+    queriedRole = "ethereum_original";
+    source = "home_mediator";
+  }
+
+  if (!ethereum && !pulsechain && catalog && !ambiguous) {
+    ethereum = catalog.ethereum;
+    pulsechain = catalog.pulsechain;
+    queriedRole = isAddressEqual(query, catalog.pulsechain)
+      ? "pulsechain_bridged"
+      : "ethereum_original";
+    source = "catalog";
+  }
+
+  const matched = ethereum ? catalogFor(ethereum) ?? catalog : catalog;
+  const catalogAgrees =
+    source === "home_mediator" && matched && pulsechain
+      ? isAddressEqual(matched.pulsechain, pulsechain) &&
+        isAddressEqual(matched.ethereum, ethereum as Address)
+      : source === "catalog"
+        ? true
+        : null;
+
+  const limits =
+    ethereum && !ambiguous && !onChainError
+      ? await readLimits(client, ethereum)
+      : null;
+
+  const phex =
+    ethereum !== null && isAddressEqual(ethereum, getAddress(HEX_ADDRESS));
+  const note = !ethereum || !pulsechain
+    ? ambiguous
+      ? "Home mediator returned both homeTokenAddress and foreignTokenAddress. No counterpart was chosen."
+      : "No OmniBridge mapping on the PulseChain home mediator and no curated eWETH, eDAI, eUSDC, eUSDT, eWBTC, or eHEX pair."
+    : phex
+      ? "The Ethereum HEX address is pHEX on PulseChain (preferred HEX). eHEX is the bridged token at the other address."
+      : matched
+        ? `The Ethereum address also exists on PulseChain as the state-fork copy. ${matched.label} is the bridged token at the other address.`
+        : "Counterpart resolved from the PulseChain home mediator. It is not in the curated e* map.";
+
+  return {
+    researchOnly: true as const,
+    signing: false as const,
+    relay: false as const,
+    label: ethereum && pulsechain && !ambiguous ? BRIDGE_LABEL : null,
+    officialUrl: OMNIBRIDGE_URL,
+    query,
+    found: Boolean(ethereum && pulsechain && !ambiguous),
+    source,
+    queriedRole,
+    symbol: matched?.label ?? null,
+    ethereum: ethereum ? { chainId: 1, address: ethereum } : null,
+    pulsechain: pulsechain
+      ? { chainId: 369, address: pulsechain }
+      : null,
+    catalogAgrees,
+    onChainError: onChainError ?? null,
+    note,
+    phexException: phex,
+    limits,
+    ethereumRpc: config.ethereumConfigured
+      ? {
+          configured: true,
+          used: false,
+          message:
+            "The counterpart is read from the PulseChain home mediator. " +
+            "The Ethereum mediator bridgedTokenAddress is not the PulseChain e* token, so it is not used.",
+        }
+      : {
+          configured: false,
+          used: false,
+          message: ETHEREUM_RPC_NOT_CONFIGURED,
+        },
+  };
+}

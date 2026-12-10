@@ -66,6 +66,31 @@ Recommended clone roots: `~/repos/pulsechain-mcp` or `~/mcp/pulsechain-mcp` (ope
 | `AGENT_WALLET_MASTER_KEY` | **omitted** | Never embed in host config |
 | `HTTP_TRANSPORT_PORT` | **omitted** | Must stay unset for stdio clients |
 | `MAX_PLS_*` | **omitted** | Not product spend-cap safety; operator-trust = fund only what you accept |
+| `ETHEREUM_*` | public defaults in the samples | Research-only. Omit them and health stays PulseChain-only |
+
+### Optional Ethereum env
+
+The four host samples already include these lines. They are research-only. Omit them and health stays PulseChain-only. Do not add `ETHEREUM_EXPLORER_API_KEY`; the default Blockscout host does not need it.
+
+```json
+"ETHEREUM_RPC_URLS": "https://ethereum-rpc.publicnode.com,https://ethereum.publicnode.com",
+"ETHEREUM_EXPLORER_API": "https://eth.blockscout.com/api"
+```
+
+### Ethereum research prompt
+
+Ethereum and OmniBridge calls do not sign, quote, prepare, or relay. Copy into the agent after the server is connected:
+
+```text
+get_balance for 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 with chain=ethereum
+get_token_info for 0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39 with crossChain=true
+blockscout_event_logs with chain=ethereum, address 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2, and a tight fromBlock/toBlock
+get_gas_price with chain=ethereum
+omnibridge_info
+bridged_token_lookup for 0x02DcdD04e3F455D838cd1249292C58f3B79e3C3C
+```
+
+`crossChain=true` needs no RPC. It names the PulseChain state-fork copy, the bridged e* asset, and the pHEX exception. `omnibridge_info` and `bridged_token_lookup` are research-only. They read the PulseChain home mediator without `ETHEREUM_*` and label the pair **bridged via OmniBridge**. They do not relay or sign.
 
 ### Wallets-on host shape (recommended)
 

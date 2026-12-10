@@ -1,9 +1,13 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
+import { ethereumReadTargets } from "../config.js";
 import {
+  ETHEREUM_CHAIN_ID,
+  ETHEREUM_NATIVE_SYMBOL,
   SERVER_NAME,
   SERVER_VERSION,
 } from "../constants.js";
+import { snapshotPoolEndpoints } from "../data/multiRpc.js";
 import {
   chainIdForConfig,
   getActiveRpcUrl,
@@ -12,7 +16,7 @@ import {
   networkMismatchForConfig,
   probeRpcEndpoints,
 } from "../data/rpc.js";
-import type { AppConfig, HealthStatus } from "../types.js";
+import type { AppConfig, EthereumHealthSection, HealthStatus } from "../types.js";
 import { ok } from "../utils/result.js";
 import { registerTool } from "./define.js";
 import {
@@ -20,8 +24,39 @@ import {
   rpcHealthToolOutputSchema,
 } from "./outputSchemas.js";
 
+function redactExplorerApi(value: string): string {
+  return value.replace(/([?&]api[_-]?key=)[^&]*/gi, "$1[REDACTED]");
+}
+
+/**
+ * Ethereum RPC section. Undefined when no ETHEREUM_* variable is set, so the
+ * default health JSON stays identical to the PulseChain-only payload.
+ */
+export function ethereumHealthSection(
+  cfg: AppConfig,
+): EthereumHealthSection | undefined {
+  if (!cfg.ethereumConfigured) return undefined;
+  const targets = ethereumReadTargets(cfg);
+  const pool = snapshotPoolEndpoints("ethereum", targets.rpcUrls);
+  return {
+    researchOnly: true,
+    signing: false,
+    chainId: ETHEREUM_CHAIN_ID as 1,
+    nativeSymbol: ETHEREUM_NATIVE_SYMBOL as "ETH",
+    usingPublicRpcDefaults:
+      !cfg.ethereumRpcUrlsRaw && !cfg.ethereumRpcUrlSingle,
+    rpcUrls: targets.rpcUrls,
+    primaryRpcUrl: targets.rpcUrls[0] ?? "",
+    activeRpcUrl: pool.activeRpcUrl,
+    explorerApi: redactExplorerApi(targets.explorerApi),
+    endpoints: pool.endpoints,
+    summary: pool.summary,
+  };
+}
+
 export function buildHealth(cfg: AppConfig): HealthStatus {
   const networkMismatch = networkMismatchForConfig(cfg);
+  const ethereum = ethereumHealthSection(cfg);
   return {
     server: SERVER_NAME,
     version: SERVER_VERSION,
@@ -37,6 +72,7 @@ export function buildHealth(cfg: AppConfig): HealthStatus {
     httpTransportEnabled: cfg.httpTransportPort !== undefined,
     toolProfile: cfg.toolProfile ?? "slim",
     ...(networkMismatch ? { networkMismatch } : {}),
+    ...(ethereum ? { ethereum } : {}),
   };
 }
 
@@ -109,7 +145,7 @@ export function registerHealthTools(
       "(probe may set active to the last probed endpoint). Failover still follows list order. " +
       "Default passive (no extra RPC load). Set probe=true for one sequential eth_blockNumber " +
       "per endpoint (max 8) plus a live eth_chainId check against configured 369/943 — do not spam. " +
-      "No secrets returned.",
+      "No secrets returned. When an ETHEREUM_* variable is set, an ethereum section is included. When none are set, this payload stays PulseChain-only.",
     category: "health",
     inputSchema: {
       probe: z
@@ -129,6 +165,15 @@ export function registerHealthTools(
           timeoutMs: Math.min(cfg.httpTimeoutMs, 10_000),
           maxProbes: 8,
         });
+        if (cfg.ethereumConfigured) {
+          const targets = ethereumReadTargets(cfg);
+          await probeRpcEndpoints({
+            urls: targets.rpcUrls,
+            timeoutMs: Math.min(cfg.httpTimeoutMs, 10_000),
+            maxProbes: 8,
+            pool: "ethereum",
+          });
+        }
       }
       const snapshot = getRpcStatusSnapshot({
         urls: cfg.rpcUrls,
@@ -148,6 +193,7 @@ export function registerHealthTools(
             err instanceof Error ? err.message : String(err);
         }
       }
+      const ethereum = ethereumHealthSection(cfg);
       return ok({
         ...snapshot,
         probed: probe,
@@ -155,6 +201,7 @@ export function registerHealthTools(
         rpcChainId,
         rpcChainMatch,
         ...(rpcChainError ? { rpcChainError } : {}),
+        ...(ethereum ? { ethereum } : {}),
         hint: probe
           ? "Probe completed (sequential eth_blockNumber + live eth_chainId). activeRpcUrl may now be the last probed success — primaryRpcUrl remains the configured first priority. Prefer probe=false for routine checks. rpcChainMatch compares live eth_chainId to configured 369/943."
           : "Passive snapshot only — status is unknown until endpoints see traffic or you set probe=true. primaryRpcUrl = configured priority; activeRpcUrl = last success. Set probe=true to compare live eth_chainId to configuredChainId.",

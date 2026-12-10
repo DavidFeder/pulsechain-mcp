@@ -47,9 +47,9 @@ export const OUTPUT_SCHEMA_TOOL_NAMES = [
  * Default slim surface when AGENT_WALLET_ENABLED=true.
  * 97 historical tools, minus 15 legacy chain aliases, plus allowance,
  * transfer_token, three Liquid Loans reads, hex_stake_summary, pulsex_buy_and_burn,
- * and pump_tires_coin.
+ * pump_tires_coin, omnibridge_info, and bridged_token_lookup.
  */
-export const REGISTERED_TOOL_COUNT_WALLETS_ON = 90;
+export const REGISTERED_TOOL_COUNT_WALLETS_ON = 92;
 
 /** Research-only slim: wallets-on minus write tools. */
 export const REGISTERED_TOOL_COUNT_RESEARCH_ONLY =

@@ -86,6 +86,9 @@ const SECRET_KEY_NAMES = new Set([
   "agent_wallet_master_key",
   "signingkey",
   "signing_key",
+  "apikey",
+  "api_key",
+  "ethereum_explorer_api_key",
 ]);
 
 /**
@@ -137,6 +140,7 @@ function scrubSecretString(s: string): string {
     /\b(private[_-]?key|mnemonic|seed|master[_-]?key|ciphertext|encrypted[_-]?key)\s*[:=]\s*["']?([^\s"',}]+)/gi,
     "$1=[REDACTED]",
   );
+  result = result.replace(/([?&]api[_-]?key=)[^&\s"']+/gi, "$1[REDACTED]");
   return result;
 }
 

@@ -8,13 +8,13 @@
     "url": "https://github.com/DavidFeder/pulsechain-mcp",
     "source": "github"
   },
-  "version": "1.1.0",
+  "version": "1.2.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "pulsechain-mcp",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
@@ -47,6 +47,24 @@
         {
           "name": "PULSEX_SUBGRAPH_V2",
           "description": "PulseX V2 subgraph URL. Unset uses the public mainnet or testnet endpoint for PULSECHAIN_NETWORK."
+        },
+        {
+          "name": "ETHEREUM_RPC_URLS",
+          "description": "Comma- or newline-separated Ethereum mainnet JSON-RPC URLs, tried in order, for chain=ethereum research reads only. Unset uses https://ethereum-rpc.publicnode.com then https://ethereum.publicnode.com when an Ethereum read is made. Setting any ETHEREUM_* variable adds an ethereum section to get_rpc_health. Does not change PulseChain RPC resolution. No signing."
+        },
+        {
+          "name": "ETHEREUM_RPC_URL",
+          "description": "Legacy single Ethereum JSON-RPC URL. When set, it is prepended to ETHEREUM_RPC_URLS unless it is already first. Research reads only."
+        },
+        {
+          "name": "ETHEREUM_EXPLORER_API",
+          "description": "Etherscan-compatible explorer API base for Ethereum research reads. Default is https://eth.blockscout.com/api, which works without a key. Point this at another host if you prefer. Some hosts require ETHEREUM_EXPLORER_API_KEY."
+        },
+        {
+          "name": "ETHEREUM_EXPLORER_API_KEY",
+          "description": "Optional API key sent as the apikey query parameter when ETHEREUM_EXPLORER_API requires one (for example Etherscan). Not required for the default Blockscout endpoint. Never commit it or paste it into chat.",
+          "isRequired": false,
+          "isSecret": true
         },
         {
           "name": "HTTP_TIMEOUT_MS",

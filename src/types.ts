@@ -56,6 +56,19 @@ export interface AppConfig {
    * (legacy `pulsechain_*` aliases hidden). `loadConfig` always sets this.
    */
   toolProfile?: ToolProfile;
+  /**
+   * Raw `ETHEREUM_RPC_URLS`. Unset until an Ethereum read, which then applies
+   * public defaults. Never mixed into `rpcUrls`.
+   */
+  ethereumRpcUrlsRaw?: string;
+  /** Raw `ETHEREUM_RPC_URL`. Prepended to the Ethereum list when set. */
+  ethereumRpcUrlSingle?: string;
+  /** Explicit `ETHEREUM_EXPLORER_API`. Unset means the public Blockscout default on an Ethereum read. */
+  ethereumExplorerApi?: string;
+  /** Optional explorer key. Never returned by tools. */
+  ethereumExplorerApiKey?: string;
+  /** True when any `ETHEREUM_*` variable was set. Does not change PulseChain defaults. */
+  ethereumConfigured?: boolean;
 }
 
 /**
@@ -168,6 +181,26 @@ export interface HealthStatus {
    * subgraph URLs still use the shipped mainnet defaults.
    */
   networkMismatch?: NetworkMismatchInfo;
+  /**
+   * Present only when an `ETHEREUM_*` variable is set. Omitted otherwise so
+   * the default health payload stays PulseChain-only.
+   */
+  ethereum?: EthereumHealthSection;
+}
+
+/** Research-only Ethereum RPC section. No secrets and no signing. */
+export interface EthereumHealthSection {
+  researchOnly: true;
+  signing: false;
+  chainId: 1;
+  nativeSymbol: "ETH";
+  usingPublicRpcDefaults: boolean;
+  rpcUrls: string[];
+  primaryRpcUrl: string;
+  activeRpcUrl: string | null;
+  explorerApi: string;
+  endpoints: RpcEndpointStatus[];
+  summary: Record<RpcHealthStatus, number>;
 }
 
 /** Loud testnet-vs-mainnet-default explorer/subgraph mismatch (omit when absent). */

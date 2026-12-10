@@ -17,6 +17,21 @@ import {
   getTransactionReceipt,
 } from "../../data/rpc.js";
 import { tokenLabelFields } from "../../constants.js";
+import { bridgedTokenLookup, omnibridgeInfo } from "../../data/omnibridge.js";
+import { parseResearchChain } from "../../data/researchChain.js";
+import { researchChainField } from "../researchChainField.js";
+import {
+  ethEstimateGas,
+  ethGetBalance,
+  ethGetBlock,
+  ethGetGasInfo,
+  ethGetTokenBalance,
+  ethGetTokenTransfers,
+  ethGetTransaction,
+  ethGetTransactionHistory,
+  ethMulticall,
+  ethReadContract,
+} from "./ethereumReads.js";
 import {
   batchErc20Balances,
   getErc20Metadata,
@@ -34,7 +49,7 @@ import {
 } from "../../data/explorer.js";
 import type { AppConfig } from "../../types.js";
 import { ok } from "../../utils/result.js";
-import { ExplorerError } from "../../utils/errors.js";
+import { AppError, ExplorerError } from "../../utils/errors.js";
 import { registerTool } from "../define.js";
 import {
   PREPARE_SWAP_WARNINGS,
@@ -88,32 +103,51 @@ export function registerChainTools(
   registerTool(server, config, {
     name: "get_balance",
     description:
-      "Get native PLS balance for an address on PulseChain (wei + formatted).",
+      "Get native PLS balance for an address on PulseChain (wei + formatted). " +
+      "Optional chain=ethereum reads native ETH on Ethereum mainnet (research-only, no signing).",
     category: "chain",
     inputSchema: {
       address: addressSchema,
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(await opGetBalance(cfg, args.address as string)),
+    handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethGetBalance(cfg, args.address as string));
+      }
+      return ok(await opGetBalance(cfg, args.address as string));
+    },
   });
 
   registerTool(server, config, {
     name: "get_token_balance",
     description:
-      "Get a single ERC-20 token balance plus on-chain metadata (name, symbol, decimals).",
+      "Get a single ERC-20 token balance plus on-chain metadata (name, symbol, decimals). " +
+      "Optional chain=ethereum reads that token on Ethereum mainnet (research-only). " +
+      "PulseChain symbol rules stay in effect unless chain is ethereum.",
     category: "chain",
     inputSchema: {
       address: addressSchema.describe("Owner wallet address"),
       token: tokenRefSchema,
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(
+    handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethGetTokenBalance(
+            cfg,
+            args.address as string,
+            args.token as string,
+          ),
+        );
+      }
+      return ok(
         await opGetTokenBalance(
           cfg,
           args.address as string,
           args.token as string,
         ),
-      ),
+      );
+    },
   });
 
   registerTool(server, config, {
@@ -150,42 +184,64 @@ export function registerChainTools(
   registerTool(server, config, {
     name: "get_transaction",
     description:
-      "Fetch a transaction by hash from RPC, including receipt and status when available.",
+      "Fetch a transaction by hash from RPC, including receipt and status when available. " +
+      "Optional chain=ethereum returns the Ethereum tx plus a receipt summary (research-only, no signing).",
     category: "chain",
     inputSchema: {
       hash: txHashSchema,
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(await opGetTransaction(cfg, args.hash as string)),
+    handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethGetTransaction(cfg, args.hash as string));
+      }
+      return ok(await opGetTransaction(cfg, args.hash as string));
+    },
   });
 
   registerTool(server, config, {
     name: "get_transaction_history",
     description:
       "Recent native transactions for an address via BlockScout explorer API. " +
-      "For ERC-20 token transfers use get_token_transfers (not this tool).",
+      "For ERC-20 token transfers use get_token_transfers (not this tool). " +
+      "Optional chain=ethereum uses ETHEREUM_EXPLORER_API (research-only, no signing).",
     category: "chain",
     inputSchema: {
       address: addressSchema,
       page: z.number().int().min(1).optional().default(1),
       offset: z.number().int().min(1).max(100).optional().default(20),
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(
+    handler: async (args, cfg) => {
+      const page = (args.page as number) ?? 1;
+      const offset = (args.offset as number) ?? 20;
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethGetTransactionHistory(
+            cfg,
+            args.address as string,
+            page,
+            offset,
+          ),
+        );
+      }
+      return ok(
         await opGetTransactionHistory(
           cfg,
           args.address as string,
-          (args.page as number) ?? 1,
-          (args.offset as number) ?? 20,
+          page,
+          offset,
         ),
-      ),
+      );
+    },
   });
 
   registerTool(server, config, {
     name: "get_token_transfers",
     description:
       "Recent ERC-20 token transfers for an address via BlockScout explorer tokentx. " +
-      "Optional contractAddress filters to one token. Native txs: get_transaction_history.",
+      "Optional contractAddress filters to one token. Native txs: get_transaction_history. " +
+      "Optional chain=ethereum uses the Ethereum explorer (research-only, no signing).",
     category: "chain",
     inputSchema: {
       address: addressSchema,
@@ -194,30 +250,62 @@ export function registerChainTools(
         .describe("Optional token contract to filter transfers"),
       page: z.number().int().min(1).optional().default(1),
       offset: z.number().int().min(1).max(100).optional().default(20),
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(
-        await opGetTokenTransfers(cfg, args.address as string, {
-          contractAddress: args.contractAddress as string | undefined,
-          page: (args.page as number) ?? 1,
-          offset: (args.offset as number) ?? 20,
-        }),
-      ),
+    handler: async (args, cfg) => {
+      const transferOptions = {
+        contractAddress: args.contractAddress as string | undefined,
+        page: (args.page as number) ?? 1,
+        offset: (args.offset as number) ?? 20,
+      };
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethGetTokenTransfers(
+            cfg,
+            args.address as string,
+            transferOptions,
+          ),
+        );
+      }
+      return ok(
+        await opGetTokenTransfers(cfg, args.address as string, transferOptions),
+      );
+    },
   });
 
   registerTool(server, config, {
     name: "get_gas_price",
     description:
-      "Current gas price and EIP-1559 fee data (maxFeePerGas / maxPriorityFeePerGas when available).",
+      "Current gas price and EIP-1559 fee data (maxFeePerGas / maxPriorityFeePerGas when available). " +
+      "Optional chain=ethereum adds base fee, priority fee, and eth_feeHistory for 1–10 blocks (default 4). Research-only, no signing. feeHistoryBlocks is ignored on PulseChain.",
     category: "chain",
-    inputSchema: {},
-    handler: async (_args, cfg) => ok(await opGetGasPrice(cfg)),
+    inputSchema: {
+      chain: researchChainField,
+      feeHistoryBlocks: z
+        .number()
+        .int()
+        .min(1)
+        .max(10)
+        .optional()
+        .describe(
+          "Ethereum only. eth_feeHistory block count (1–10, default 4). Ignored on PulseChain.",
+        ),
+    },
+    handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(
+          await ethGetGasInfo(cfg, args.feeHistoryBlocks as number | undefined),
+        );
+      }
+      return ok(await opGetGasPrice(cfg));
+    },
   });
 
   registerTool(server, config, {
     name: "estimate_gas",
     description:
-      "Estimate gas for a prepared call (to / data / value / from).",
+      "Estimate gas for a prepared call (to / data / value / from). " +
+      "Optional chain=ethereum runs eth_estimateGas on Ethereum mainnet. Research-only. It does not sign or send.",
     category: "chain",
     inputSchema: {
       to: addressSchema.optional(),
@@ -227,36 +315,51 @@ export function registerChainTools(
         .string()
         .optional()
         .describe("Value in wei as decimal string"),
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(
-        await opEstimateGas(cfg, {
-          to: args.to as string | undefined,
-          from: args.from as string | undefined,
-          data: args.data as string | undefined,
-          value: args.value as string | undefined,
-        }),
-      ),
+    handler: async (args, cfg) => {
+      const params = {
+        to: args.to as string | undefined,
+        from: args.from as string | undefined,
+        data: args.data as string | undefined,
+        value: args.value as string | undefined,
+      };
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethEstimateGas(cfg, params));
+      }
+      return ok(await opEstimateGas(cfg, params));
+    },
   });
 
   registerTool(server, config, {
     name: "get_block",
-    description: "Fetch a block by number (decimal string) or latest.",
+    description:
+      "Fetch a block by number (decimal string) or latest. " +
+      "Optional chain=ethereum reads Ethereum mainnet (research-only, no signing).",
     category: "chain",
     inputSchema: {
       blockNumber: z
         .string()
         .optional()
         .describe("Block number as decimal string; omit for latest"),
+      chain: researchChainField,
     },
-    handler: async (args, cfg) =>
-      ok(await opGetBlock(cfg, args.blockNumber as string | undefined)),
+    handler: async (args, cfg) => {
+      const blockNumber = args.blockNumber as string | undefined;
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await ethGetBlock(cfg, blockNumber));
+      }
+      return ok(await opGetBlock(cfg, blockNumber));
+    },
   });
 
   registerTool(server, config, {
     name: "read_contract",
     description:
-      "Read a contract via viem readContract (eth_call). Provide ABI (JSON or human-readable fragment), function name, and args.",
+      "Read a contract via viem readContract (eth_call). Provide ABI (JSON or human-readable fragment), function name, and args. " +
+      "Optional chain=ethereum runs the eth_call on Ethereum mainnet (research-only, no signing). " +
+      "On chain=ethereum, optional calls batches up to 20 reads through Multicall3. " +
+      "PulseChain read_contract stays a single eth_call.",
     category: "chain",
     inputSchema: {
       address: addressSchema.describe("Contract address"),
@@ -274,9 +377,52 @@ export function registerChainTools(
         .string()
         .optional()
         .describe("Optional block number (decimal string)"),
+      chain: researchChainField,
+      calls: z
+        .array(
+          z.object({
+            address: addressSchema,
+            abi: z.union([z.string(), z.array(z.unknown())]),
+            functionName: z.string().min(1),
+            args: z.union([z.array(z.unknown()), z.string()]).optional(),
+          }),
+        )
+        .max(20)
+        .optional()
+        .describe(
+          "Ethereum only. When chain=ethereum, these reads are batched through Multicall3 (max 20). PulseChain rejects this field so a single eth_call is not mistaken for a batch.",
+        ),
     },
-    handler: async (args, cfg) =>
-      ok(
+    handler: async (args, cfg) => {
+      const calls = args.calls as
+        | Array<{
+            address: string;
+            abi: unknown;
+            functionName: string;
+            args?: unknown;
+          }>
+        | undefined;
+      if (parseResearchChain(args.chain) === "ethereum") {
+        if (calls && calls.length > 0) {
+          return ok(await ethMulticall(cfg, calls));
+        }
+        return ok(
+          await ethReadContract(cfg, {
+            address: args.address as string,
+            abi: args.abi,
+            functionName: args.functionName as string,
+            args: args.args,
+            blockNumber: args.blockNumber as string | undefined,
+          }),
+        );
+      }
+      if (calls && calls.length > 0) {
+        throw new AppError(
+          "Batch multicall is research-only on Ethereum. Pass chain=ethereum. PulseChain read_contract remains a single eth_call.",
+          "VALIDATION_ERROR",
+        );
+      }
+      return ok(
         await opReadContract(cfg, {
           address: args.address as string,
           abi: args.abi,
@@ -284,7 +430,8 @@ export function registerChainTools(
           args: args.args,
           blockNumber: args.blockNumber as string | undefined,
         }),
-      ),
+      );
+    },
   });
 
   registerTool(server, config, {
@@ -453,6 +600,36 @@ export function registerChainTools(
         ...(tokenLabelFields(token) ?? {}),
       });
     },
+  });
+
+  registerTool(server, config, {
+    name: "omnibridge_info",
+    description:
+      "Research-only status for the official PulseChain OmniBridge (bridge.pulsechain.com). " +
+      "Returns the Ethereum and PulseChain token and PLS mediator addresses, whether implementation() " +
+      "shows an upgradeable proxy, and the mediator on the other side. Does not relay, sign, or send " +
+      "a bridge transaction. PulseChain mediators use the PulseChain RPC. Ethereum mediator live fields " +
+      "need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
+    category: "chain",
+    inputSchema: {},
+    handler: async (_args, cfg) => ok(await omnibridgeInfo(cfg)),
+  });
+
+  registerTool(server, config, {
+    name: "bridged_token_lookup",
+    description:
+      "Research-only. Given a token address on Ethereum or PulseChain, resolve the OmniBridge counterpart. " +
+      "Uses the PulseChain home mediator homeTokenAddress and foreignTokenAddress, and a curated map for " +
+      "eWETH, eDAI, eUSDC, eUSDT, eWBTC, and eHEX when the mediator does not answer. Returns both addresses " +
+      "and the label bridged via OmniBridge. Does not relay or sign. Works with PulseChain RPC alone.",
+    category: "chain",
+    inputSchema: {
+      address: addressSchema.describe(
+        "Token address on Ethereum or PulseChain (the e* token or the Ethereum original)",
+      ),
+    },
+    handler: async (args, cfg) =>
+      ok(await bridgedTokenLookup(cfg, String(args.address))),
   });
 
   // Slim (default) hides the 15 deprecated pulsechain_* aliases.
