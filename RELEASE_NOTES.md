@@ -1,3 +1,12 @@
+# Release notes — pulsechain-mcp 1.2.5
+
+## What shipped (1.2.5)
+
+- `chain=ethereum` on `hex_stake_summary` and `get_bridge_stats`. The stake summary reads original HEX at the same address as pHEX. It does not list bridged eHEX. USD context comes from a public DexScreener pair and is omitted when that pair is missing. Omit `chain` and the PulseChain pHEX summary is the same as 1.2.4.
+- `get_bridge_stats` with `chain=ethereum` reads `balanceOf` the Ethereum token mediator and `totalSupply` of each curated bridged token. Inflow and outflow stay null. Omit `chain` and the PulseX liquidity proxy is unchanged.
+- `omnibridge_info` adds the AMB owner, the active message id, the validator set, and the fee-manager reward address. An optional `messageId` also reports `messageCallStatus`. `bridged_token_lookup` adds bridged `totalSupply`. The Ethereum mediator balance is included only when `ETHEREUM_RPC_URLS` or `ETHEREUM_RPC_URL` is set. No relay, signing, or transaction construction. pHEX and the bridged e* versus same-address state-fork distinction are unchanged.
+- No new tool names. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.4
 
 ## What shipped (1.2.4)

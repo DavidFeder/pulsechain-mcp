@@ -14,6 +14,7 @@ import {
 } from "../src/constants.js";
 import {
   bridgedTokenLookup,
+  curatedBridgeBalances,
   ETHEREUM_RPC_NOT_CONFIGURED,
   omnibridgeInfo,
   OMNIBRIDGE_MEDIATORS,
@@ -65,6 +66,14 @@ const SEL = {
   failedReceiver: "0x3f9a8e7e",
   failedDataHash: "0xe37c3289",
   signed: "0x0cbf0601",
+  callStatus: "0xcb08a10c",
+  messageId: "0x669f618b",
+  ambOwner: "0x8da5cb5b",
+  validatorCount: "0x0f43a677",
+  validators: "0x35aa2e44",
+  reward: "0x8cf57cb9",
+  totalSupply: "0x18160ddd",
+  balanceOf: "0x70a08231",
 } as const;
 
 const STORED_MESSAGE =
@@ -128,6 +137,13 @@ function callResult(to: string, data: string, mode: MapMode): string {
   if (sel === SEL.failedReceiver) return word(ZERO);
   if (sel === SEL.failedDataHash) return word("0");
   if (sel === SEL.signed) return word("3");
+  if (sel === SEL.callStatus) return word("1");
+  if (sel === SEL.messageId) return word("0");
+  if (sel === SEL.ambOwner) return word(OWNER);
+  if (sel === SEL.validatorCount) return word("2");
+  if (sel === SEL.validators) return word(OWNER);
+  if (sel === SEL.reward) return word(OWNER);
+  if (sel === SEL.totalSupply || sel === SEL.balanceOf) return word("64");
   if (sel === SEL.foreign) {
     if (mode === "zero") return word(ZERO);
     if (arg === BRIDGED_WETH_ADDRESS.toLowerCase()) return word(FORK_WETH_ADDRESS);
@@ -253,8 +269,15 @@ describe("omnibridge research tools", () => {
     expect(token?.amb?.gasPrice).toBe("1000000000");
     expect(token?.amb?.validatorContract).toBe(OWNER);
     expect(token?.amb?.deployedAtBlock).toBe("50000");
+    expect(token?.amb?.owner).toBe(OWNER);
+    expect(token?.amb?.activeMessageId).toBeNull();
+    expect(token?.amb?.validators?.count).toBe("2");
+    expect(token?.amb?.validators?.addresses).toEqual([OWNER, OWNER]);
+    expect(token?.amb?.validators?.truncated).toBe(false);
+    expect(token?.amb?.validators?.note).toMatch(/not a relay/i);
     expect(token?.requestGasLimit).toBe("200000");
     expect(token?.feeManager).toBe(OWNER);
+    expect(token?.feeManagerReward).toBe(OWNER);
     expect(token?.amb?.note).toMatch(/Not a relay/);
     expect(info.messages).toBeNull();
     const pls = pulse.find((row) => row.role === "pulsechain_pls");
@@ -327,6 +350,8 @@ describe("omnibridge research tools", () => {
     expect(weth.limits?.minPerTx).toBe("1");
     expect(weth.limits?.maxPerTx).toBe("500");
     expect(weth.limits?.executionMaxPerTx).toBe("2");
+    expect(weth.bridgedSupply).toBe("100");
+    expect(weth.ethereumMediatorBalance).toBeNull();
     expect(weth.limits?.isTokenRegistered).toBe(true);
     expect(weth.limits?.note).toMatch(/Not a fee quote/);
     expect(weth.limits?.decimalShift).toBe("0");
@@ -413,6 +438,47 @@ describe("omnibridge research tools", () => {
     expect(miss.identity.ethereumOriginal).toBeNull();
   });
 
+  it("reads the Ethereum mediator balance only when Ethereum RPC is configured", async () => {
+    installFetch({ mode: "catalog", ethereum: "ok" });
+    const weth = await bridgedTokenLookup(
+      loadConfig({ ETHEREUM_RPC_URL: "https://eth.example.test/rpc" }),
+      BRIDGED_WETH_ADDRESS,
+    );
+    expect(weth.bridgedSupply).toBe("100");
+    expect(weth.ethereumMediatorBalance?.balance).toBe("100");
+    expect(weth.ethereumMediatorBalance?.token).toBe(FORK_WETH_ADDRESS);
+    expect(weth.ethereumMediatorBalance?.note).toMatch(/not a relay/i);
+    expect(weth.relay).toBe(false);
+  });
+
+  it("lists curated mediator balances without inventing flow", async () => {
+    installFetch({ ethereum: "ok" });
+    const stats = await curatedBridgeBalances(loadConfig({}));
+    expect(stats.signing).toBe(false);
+    expect(stats.relay).toBe(false);
+    expect(stats.inflow_usd).toBeNull();
+    expect(stats.outflow_usd).toBeNull();
+    expect(stats.assets).toHaveLength(6);
+    const hex = stats.assets.find((row) => row.label === "eHEX");
+    expect(hex?.phexException).toBe(true);
+    expect(hex?.pulsechainStateFork).toBe(HEX_ADDRESS);
+    expect(hex?.pulsechainBridged).toBe(EHEX_ADDRESS);
+    expect(hex?.lockedOnEthereumMediator).toBe("100");
+    expect(hex?.bridgedTotalSupply).toBe("100");
+    expect(hex?.note).toMatch(/pHEX/);
+  });
+
+  it("does not invent mediator balances when Ethereum RPC fails", async () => {
+    installFetch({ ethereum: "throw" });
+    const stats = await curatedBridgeBalances(
+      loadConfig({ ETHEREUM_RPC_URL: "https://eth.example.test/rpc" }),
+    );
+    expect(stats.assets).toEqual([]);
+    expect(stats.error).toMatch(/ethereum rpc down/);
+    expect(stats.inflow_usd).toBeNull();
+    expect(stats.relay).toBe(false);
+  });
+
   it("views an AMB message id without relaying it", async () => {
     installFetch({ mode: "catalog", ethereum: "forbidden" });
     const messageId = `0x${"ab".repeat(32)}`;
@@ -423,6 +489,7 @@ describe("omnibridge research tools", () => {
     expect(pulse.every((row) => row.status === "stored")).toBe(true);
     expect(pulse.every((row) => row.signaturesCollected === "3")).toBe(true);
     expect(pulse.every((row) => row.failedReceiver === null)).toBe(true);
+    expect(pulse.every((row) => row.executed === true)).toBe(true);
     expect(pulse.every((row) => row.messageId === messageId)).toBe(true);
     expect(eth.every((row) => row.status === "unavailable")).toBe(true);
     expect(info.relay).toBe(false);

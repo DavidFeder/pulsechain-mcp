@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.2.5] - 2026-12-10
+Optional `chain=ethereum` now also covers `hex_stake_summary` and `get_bridge_stats`. The HEX summary reads original HEX at the same address as pHEX and does not list bridged eHEX. Bridge stats on Ethereum are mediator balances, not inflow or outflow. Calls that omit `chain` stay on PulseChain. `omnibridge_info` adds the AMB owner, active message id, validator set, fee-manager reward, and `messageCallStatus` on an optional `messageId`. `bridged_token_lookup` adds bridged `totalSupply` and, when Ethereum RPC is configured, the mediator balance. No signing, relay, or transaction construction. With no `ETHEREUM_*` variables set, the tool list and health output stay PulseChain-only.
 ## [1.2.4] - 2026-12-10
 Optional `chain=ethereum` now also covers `get_token_price` and `get_token_liquidity` via public DexScreener pairs. A missing pair does not invent a USD price or a zero-liquidity score. Calls that omit `chain` stay on PulseChain. `omnibridge_info` adds the AMB validator contract, deployed block, and collected signatures on an optional `messageId`. `bridged_token_lookup` adds `executionMaxPerTx`. No signing, relay, or transaction construction. With no `ETHEREUM_*` variables set, the tool list and health output stay PulseChain-only.
 ## [1.2.3] - 2026-12-10
@@ -364,9 +366,7 @@ Public-ready docs split: essentials-only [SECURITY.md](docs/SECURITY.md) front d
 | **0.3.2** | Human short README + agent-first bootstrap path |
 | **0.3.1** | Codex / multi-client examples polish |
 | **0.3.0** | Wallets **on by default**; research-only via `AGENT_WALLET_ENABLED=false` |
-
 ## Earlier history
-
 Development through **0.1.x–0.2.x** established the product core:
 
 - PulseChain read-only analytics, multi-RPC, DexScreener discovery

@@ -48,6 +48,7 @@ import {
   parseResearchChain,
 } from "../../data/researchChain.js";
 import { researchChainField } from "../researchChainField.js";
+import { curatedBridgeBalances } from "../../data/omnibridge.js";
 import { ethGetTokenInfo } from "../chain/ethereumReads.js";
 import {
   ethHolderLeagues,
@@ -1058,12 +1059,20 @@ export function registerFreeTierAnalyticsTools(
       "Best-effort PulseChain bridge / bridged-asset overview from public " +
       "PulseX liquidity of major bridged tokens (DAI/USDC/USDT from Ethereum). " +
       "LIMITED: daily inflow/outflow event series require bridge indexers " +
-      "(not available via public PulseX/BlockScout alone). Documents gaps.",
+      "(not available via public PulseX/BlockScout alone). Documents gaps. " +
+      "Optional chain=ethereum reads curated OmniBridge mediator balances " +
+      "(balanceOf the Ethereum token mediator and totalSupply of the bridged e* token). " +
+      "That path does not invent inflow or outflow and does not relay. " +
+      "Omit chain for the PulseX liquidity proxy.",
     category: "analytics",
     inputSchema: {
       version: versionSchema,
+      chain: researchChainField,
     },
     handler: async (args, cfg) => {
+      if (parseResearchChain(args.chain) === "ethereum") {
+        return ok(await curatedBridgeBalances(cfg));
+      }
       const version = asVersion(args.version);
       const bridged = [
         { symbol: "DAI", address: DAI_ADDRESS },

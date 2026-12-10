@@ -4,23 +4,28 @@
  * Not a second HEX client: stake rows and globals come from
  * `getHexStakesForAddress` / `getHexGlobalState`. Price context uses the
  * existing PulseX `fetchToken` path and, only if that price is missing,
- * PulseChain DexScreener pairs. Ethereum RPC is never called.
+ * PulseChain DexScreener pairs. `getHexStakeSummary` never calls Ethereum RPC.
+ * `getEthereumHexStakeSummary` is the separate chain=ethereum read.
  *
  * Yield is an estimate from the current global share rate. It is not the
  * amount `endStake` will pay. Missing day or share rate omits yield.
  */
 
+import type { PublicClient } from "viem";
 import {
   EHEX_ADDRESS,
+  ETHEREUM_CHAIN_ID,
   HEX_ADDRESS,
   PULSECHAIN_CHAIN_ID,
 } from "../constants.js";
 import type { AppConfig } from "../types.js";
-import { getDexScreenerTokenPairs } from "./dexscreener.js";
+import { getDexScreenerTokenPairs, getDexScreenerTokens } from "./dexscreener.js";
 import type { DexScreenerPairSummary } from "./dexscreener.js";
+import { getVerifiedEthereumClient } from "./rpc.js";
 import {
   getHexGlobalState,
   getHexStakesForAddress,
+  type HexContractRef,
   type HexStakeResult,
   type HexStakeRow,
 } from "./hexStake.js";
@@ -48,8 +53,9 @@ export const HEX_STAKE_SUMMARY_VERSION_NOTE =
   "Not Ethereum eHEX stakes. Bridged eHEX on PulseChain is not listed here.";
 
 export const HEX_STAKE_SUMMARY_TOOL_DESCRIPTION =
-  "Read-only summary of PulseChain pHEX stakes for one address (chain 369). " +
-  "pHEX stakes only — not Ethereum eHEX stakes. " +
+  "Read-only summary of HEX stakes for one address. " +
+  "Default is PulseChain pHEX (chain 369), not Ethereum eHEX. " +
+  "Optional chain=ethereum reads original HEX at the same address (research-only, no signing) and does not list bridged eHEX. " +
   "Reports days left, ending-soon, approximate T-shares (stakeShares/1e12), principal, " +
   "and a share-rate yield estimate when current day and share rate are both available. " +
   "Every yield figure is an estimate, not the amount endStake will pay. " +
@@ -405,6 +411,193 @@ export async function getHexStakeSummary(
     contract: stakesResult.contract,
     data,
   };
+}
+
+const ETH_HEX_SUMMARY_NOTE =
+  "Ethereum HEX stakes at the original address (chain 1). On PulseChain this same address is pHEX, the preferred HEX. This summary is not bridged eHEX.";
+
+const ETH_HEX_SUMMARY_DISCLAIMER =
+  "Estimate only. Ethereum HEX stakes at the original address, not PulseChain pHEX and not bridged eHEX. " +
+  "Not financial advice. Not an audit, APY promise, or tax report. " +
+  "Yield is not the amount endStake will pay.";
+
+export interface EthereumHexPriceContext {
+  symbol: "HEX";
+  address: typeof HEX_ADDRESS;
+  priceUsd: number | null;
+  source: "dexscreener" | null;
+  pairAddress: string | null;
+  note: string;
+}
+
+export type EthereumHexStakeSummaryData = Omit<
+  HexStakeSummaryData,
+  "chainId" | "contract" | "versionNote" | "disclaimer" | "priceContext"
+> & {
+  chainId: typeof ETHEREUM_CHAIN_ID;
+  contract: "HEX";
+  versionNote: string;
+  disclaimer: string;
+  priceContext: EthereumHexPriceContext;
+};
+
+/**
+ * Original HEX stake summary on Ethereum mainnet.
+ * Does not read PulseChain pHEX stakes or bridged eHEX.
+ */
+export async function getEthereumHexStakeSummary(
+  config: AppConfig,
+  stakerAddr: string,
+  options: {
+    endingWithinDays?: number;
+    includeEnded?: boolean;
+  } = {},
+): Promise<
+  | {
+      ok: true;
+      source: "hex-rpc";
+      contract: HexContractRef;
+      chain: "ethereum";
+      chainId: 1;
+      researchOnly: true;
+      signing: false;
+      data: EthereumHexStakeSummaryData;
+    }
+  | (Extract<HexStakeResult<never>, { ok: false }> & {
+      chain: "ethereum";
+      chainId: 1;
+      researchOnly: true;
+      signing: false;
+    })
+> {
+  const endingWithinDays = options.endingWithinDays ?? 30;
+  const includeEnded = options.includeEnded === true;
+  const stamp = {
+    chain: "ethereum" as const,
+    chainId: 1 as const,
+    researchOnly: true as const,
+    signing: false as const,
+  };
+  if (
+    !Number.isInteger(endingWithinDays) ||
+    endingWithinDays < 0 ||
+    endingWithinDays > 5555
+  ) {
+    return {
+      ok: false,
+      source: "hex-rpc",
+      reason: "endingWithinDays must be an integer from 0 to 5555",
+      path: "endingWithinDays",
+      ...stamp,
+    };
+  }
+
+  let reader: PublicClient;
+  try {
+    reader = await getVerifiedEthereumClient(config);
+  } catch (err) {
+    return {
+      ok: false,
+      source: "hex-rpc",
+      reason: err instanceof Error ? err.message : String(err),
+      path: "ethereum-client",
+      ...stamp,
+    };
+  }
+
+  const stakesResult = await getHexStakesForAddress(config, stakerAddr, {
+    contract: "phex",
+    limit: HEX_STAKE_SUMMARY_LIST_LIMIT,
+    reader,
+  });
+  if (!stakesResult.ok) return { ...stakesResult, ...stamp };
+
+  const [globals, priceContext] = await Promise.all([
+    getHexGlobalState(config, "phex", reader),
+    loadEthereumHexPrice(config),
+  ]);
+  const math = summarizeHexStakes({
+    stakes: stakesResult.data.stakes,
+    stakeCount: stakesResult.data.stakeCount,
+    truncated: stakesResult.data.truncated,
+    currentDay: globals.ok ? globals.data.currentDay : null,
+    shareRate: globals.ok ? globals.data.shareRate : null,
+    endingWithinDays,
+    includeEnded,
+    globalsUnavailableReason: globals.ok ? null : clip(globals.reason),
+    priceContext: buildHexPriceContext(
+      {
+        symbol: "pHEX",
+        address: HEX_ADDRESS,
+        priceUsd: null,
+        source: null,
+        note: null,
+      },
+      {
+        symbol: "eHEX",
+        address: EHEX_ADDRESS,
+        priceUsd: null,
+        source: null,
+        note: null,
+      },
+    ),
+  });
+
+  return {
+    ok: true,
+    source: "hex-rpc",
+    contract: stakesResult.contract,
+    ...stamp,
+    data: {
+      ...math,
+      chainId: ETHEREUM_CHAIN_ID,
+      contract: "HEX",
+      versionNote: ETH_HEX_SUMMARY_NOTE,
+      disclaimer: ETH_HEX_SUMMARY_DISCLAIMER,
+      priceContext,
+    },
+  };
+}
+
+async function loadEthereumHexPrice(
+  config: AppConfig,
+): Promise<EthereumHexPriceContext> {
+  const missing = (note: string): EthereumHexPriceContext => ({
+    symbol: "HEX",
+    address: HEX_ADDRESS,
+    priceUsd: null,
+    source: null,
+    pairAddress: null,
+    note,
+  });
+  try {
+    const dex = await getDexScreenerTokens(config, [HEX_ADDRESS], {
+      chainId: "ethereum",
+    });
+    if (!dex.ok) {
+      return missing(
+        `DexScreener unavailable (${dex.reason}). No USD price was invented. This is not a pHEX/eHEX premium.`,
+      );
+    }
+    const best = bestBasePrice(dex.data.pairs, HEX_ADDRESS);
+    if (!best) {
+      return missing(
+        "No public DexScreener Ethereum pair lists HEX as the base token, so no USD price was invented. This is not a pHEX/eHEX premium.",
+      );
+    }
+    return {
+      symbol: "HEX",
+      address: HEX_ADDRESS,
+      priceUsd: best.priceUsd,
+      source: "dexscreener",
+      pairAddress: best.pairAddress,
+      note: "USD context is the deepest public DexScreener Ethereum pair where HEX is the base token. It is not a PulseX pHEX/eHEX premium and not an endStake payout.",
+    };
+  } catch (err) {
+    return missing(
+      `DexScreener failed (${shortError(err)}). No USD price was invented. This is not a pHEX/eHEX premium.`,
+    );
+  }
 }
 
 function toSummaryStake(

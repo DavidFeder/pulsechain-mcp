@@ -2,6 +2,7 @@
  * Optional Ethereum mainnet research reads.
  * PulseChain defaults and the wallet surface stay on their existing path.
  */
+import { encodeFunctionData, encodeFunctionResult } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -56,7 +57,8 @@ import {
   ethTokenSafety,
 } from "../src/tools/analytics/ethereumSurface.js";
 import { computeSafetyScore } from "../src/tools/analytics/helpers.js";
-import { getHexGlobalState } from "../src/data/hexStake.js";
+import { getHexGlobalState, HEX_STAKE_ABI } from "../src/data/hexStake.js";
+import { getEthereumHexStakeSummary } from "../src/data/hexStakeSummary.js";
 import { getVerifiedEthereumClient } from "../src/data/rpc.js";
 import { ConfigError, ExplorerError } from "../src/utils/errors.js";
 import { stripSecrets } from "../src/utils/safety.js";
@@ -523,6 +525,8 @@ describe("tool list and schemas", () => {
       "get_holder_leagues",
       "get_token_price",
       "get_token_liquidity",
+      "hex_stake_summary",
+      "get_bridge_stats",
     ]) {
       expect(plain.names).toContain(name);
       expect(Object.keys(plain.schemas.get(name)?.shape ?? {})).toContain(
@@ -574,7 +578,6 @@ describe("tool list and schemas", () => {
       "prepare_transaction",
       "prepare_swap",
       "pulsex_quote",
-      "hex_stake_summary",
     ]) {
       const shape = schemas.get(name)?.shape ?? {};
       expect(Object.keys(shape), name).not.toContain("chain");
@@ -829,6 +832,113 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     expect(row.factors.liquidity).toBeUndefined();
     expect(row.signing).toBe(false);
     expect(row.limitations.join(" ")).toMatch(/omitted/);
+  });
+});
+
+describe("ethereum hex stake summary", () => {
+  it("rejects a bad window before RPC", async () => {
+    const result = await getEthereumHexStakeSummary(testAppConfig(), OWNER, {
+      endingWithinDays: -1,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.chain).toBe("ethereum");
+      expect(result.signing).toBe(false);
+      expect(result.reason).toMatch(/endingWithinDays/);
+    }
+  });
+
+  it("summarizes original HEX stakes without inventing a USD price", async () => {
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const selector = (name: string, args?: readonly unknown[]) =>
+      encodeFunctionData({
+        abi: HEX_STAKE_ABI,
+        functionName: name as never,
+        args: args as never,
+      })
+        .slice(0, 10)
+        .toLowerCase();
+    const encoded = (name: string, result: unknown) =>
+      encodeFunctionResult({
+        abi: HEX_STAKE_ABI,
+        functionName: name as never,
+        result: result as never,
+      });
+    const currentDay = selector("currentDay");
+    const globals = selector("globals");
+    const stakeCount = selector("stakeCount", [OWNER as `0x${string}`]);
+    const stakeLists = selector("stakeLists", [OWNER as `0x${string}`, 0n]);
+    setMultiRpcFetch(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as
+        | { id?: unknown; method?: string; params?: unknown[] }
+        | Array<{ id?: unknown; method?: string; params?: unknown[] }>;
+      const calls = Array.isArray(body) ? body : [body];
+      const results = calls.map((call) => {
+        if (call.method === "eth_chainId") {
+          return { jsonrpc: "2.0", id: call.id, result: "0x1" };
+        }
+        if (call.method === "eth_call") {
+          const tx = call.params?.[0] as { data?: string } | undefined;
+          const sel = String(tx?.data ?? "").slice(0, 10).toLowerCase();
+          if (sel === currentDay) {
+            return { jsonrpc: "2.0", id: call.id, result: encoded("currentDay", 1000n) };
+          }
+          if (sel === globals) {
+            return {
+              jsonrpc: "2.0",
+              id: call.id,
+              result: encoded("globals", [1n, 2n, 100000n, 0n, 1n, 3n, 4n, 0n]),
+            };
+          }
+          if (sel === stakeCount) {
+            return { jsonrpc: "2.0", id: call.id, result: encoded("stakeCount", 1n) };
+          }
+          if (sel === stakeLists) {
+            return {
+              jsonrpc: "2.0",
+              id: call.id,
+              result: encoded("stakeLists", [1n, 100_000_000n, 100_000n, 900, 200, 0, false]),
+            };
+          }
+          return {
+            jsonrpc: "2.0",
+            id: call.id,
+            error: { message: `unexpected ${sel}` },
+          };
+        }
+        return { jsonrpc: "2.0", id: call.id, error: { message: call.method ?? "unknown" } };
+      });
+      return new Response(JSON.stringify(Array.isArray(body) ? results : results[0]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }, "ethereum");
+
+    const result = await getEthereumHexStakeSummary(testAppConfig(), OWNER, {
+      endingWithinDays: 30,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.chain).toBe("ethereum");
+    expect(result.chainId).toBe(1);
+    expect(result.researchOnly).toBe(true);
+    expect(result.signing).toBe(false);
+    expect(result.data.contract).toBe("HEX");
+    expect(result.data.contractAddress).toBe(HEX_ADDRESS);
+    expect(result.data.stakes).toHaveLength(1);
+    expect(result.data.stakes[0]?.daysLeft).toBe(100);
+    expect(result.data.priceContext.symbol).toBe("HEX");
+    expect(result.data.priceContext.priceUsd).toBeNull();
+    expect(result.data.priceContext.note).toMatch(/not a pHEX\/eHEX premium/);
+    expect(result.data.versionNote).toMatch(/pHEX/);
+    expect(result.data.disclaimer).toMatch(/not bridged eHEX/);
   });
 });
 
