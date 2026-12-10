@@ -776,10 +776,16 @@ export interface ContractAbiData {
  * Verified contract ABI (+ light verification meta). Fail-soft.
  * Truncates huge ABIs only via parse; returns full ABI JSON when available.
  */
+function blankToNull(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
 export async function getContractAbiSoft(
   config: AppConfig,
   address: string,
-  read?: ExplorerGetOptions,
+  read?: ExplorerGetOptions & { extendedVerification?: boolean },
 ): Promise<ExplorerSoftResult<ContractAbiData>> {
   const addr = assertAddress(address);
   const warnings: string[] = [];
@@ -790,6 +796,9 @@ export async function getContractAbiSoft(
   let optimizationUsed: string | null = null;
   let proxy: string | null = null;
   let implementation: string | null = null;
+  let evmVersion: string | null = null;
+  let optimizerRuns: string | null = null;
+  let licenseType: string | null = null;
 
   try {
     abiRaw = await getContractAbi(config, addr, read);
@@ -813,6 +822,9 @@ export async function getContractAbiSoft(
       optimizationUsed = first.OptimizationUsed ?? null;
       proxy = first.Proxy ?? null;
       implementation = first.Implementation ?? null;
+      evmVersion = blankToNull(first.EVMVersion);
+      optimizerRuns = blankToNull(first.Runs);
+      licenseType = blankToNull(first.LicenseType);
       if (!abiRaw && first.ABI && first.ABI !== "Contract source code not verified") {
         abiRaw = first.ABI;
       }
@@ -855,6 +867,9 @@ export async function getContractAbiSoft(
       optimizationUsed,
       proxy,
       implementation,
+      ...(read?.extendedVerification
+        ? { evmVersion, optimizerRuns, licenseType }
+        : {}),
       sourcesUsed,
       note:
         "Verified ABI from BlockScout (Etherscan-compatible). " +

@@ -178,6 +178,16 @@ export function buildDefiLlamaStablecoinChainsUrl(
   return `${base.replace(/\/$/, "")}/stablecoinchains`;
 }
 
+/** Per-asset USD circulation. Prices are left off; this is not a quote. */
+export function buildDefiLlamaStablecoinsUrl(
+  base: string = DEFILLAMA_STABLECOINS_API_BASE,
+): string {
+  return `${base.replace(/\/$/, "")}/stablecoins?includePrices=false`;
+}
+
+/** Public protocol rows copied into an Ethereum overview section. */
+export const ETHEREUM_PROTOCOL_LEADER_CAP = 8;
+
 // ---------------------------------------------------------------------------
 // Normalization (pure / unit-testable)
 // ---------------------------------------------------------------------------
@@ -657,11 +667,29 @@ export function normalizeHistoricalChainTvl(
   return rows.slice(-cap);
 }
 
+export interface EthereumProtocolLeader {
+  name: string;
+  slug: string | null;
+  category: string | null;
+  /** That section's DefiLlama total24h. Not PulseX volume_24h. */
+  total_24h: number;
+  change_1d: number | null;
+}
+
+export interface EthereumStablecoinLeader {
+  name: string;
+  symbol: string | null;
+  id: string | null;
+  circulating_usd: number;
+  circulating_previous_day_usd: number | null;
+}
+
 export interface EthereumDefiLlamaDexSection {
   volume_24h: number | null;
   volume_previous_24h: number | null;
   volume_7d: number | null;
   change_1d: number | null;
+  protocols: EthereumProtocolLeader[];
   source: "defillama";
   note: string;
 }
@@ -671,12 +699,15 @@ export interface EthereumDefiLlamaFeesSection {
   fees_previous_24h: number | null;
   fees_7d: number | null;
   change_1d: number | null;
+  protocols: EthereumProtocolLeader[];
   source: "defillama";
   note: string;
 }
 
 export interface EthereumStablecoinSection {
   circulating_usd: number | null;
+  /** Null when the asset list was not read. An empty array was read and had no USD rows. */
+  leaders: EthereumStablecoinLeader[] | null;
   source: "defillama";
   note: string;
 }
@@ -686,6 +717,7 @@ export interface EthereumDefiLlamaOptionsSection {
   notional_previous_24h: number | null;
   notional_7d: number | null;
   change_1d: number | null;
+  protocols: EthereumProtocolLeader[];
   source: "defillama";
   note: string;
 }
@@ -695,6 +727,7 @@ export interface EthereumDefiLlamaAggregatorsSection {
   volume_previous_24h: number | null;
   volume_7d: number | null;
   change_1d: number | null;
+  protocols: EthereumProtocolLeader[];
   source: "defillama";
   note: string;
 }
@@ -729,25 +762,32 @@ export interface EthereumMarketOverview {
 }
 
 const ETHEREUM_MARKET_NOTE =
-  "TVL is a DefiLlama estimate. PulseX volume, pair counts, PLS price, and gainers are not filled. Separate defillama_dex, defillama_fees, defillama_options, defillama_aggregators, and stablecoins sections are DefiLlama figures, not PulseX, and are not the volume_24h field.";
+  "TVL is a DefiLlama estimate. PulseX volume, pair counts, PLS price, and gainers are not filled. Separate defillama_dex, defillama_fees, defillama_options, defillama_aggregators, and stablecoins sections are DefiLlama figures, not PulseX, and are not the volume_24h field. Protocol lists are capped and chart series are not copied.";
+
+const PROTOCOL_LIST_NOTE =
+  " protocols lists at most eight rows with a finite total24h. A missing total24h is omitted. Chart series are not copied.";
 
 const DEFILLAMA_DEX_NOTE =
-  "DefiLlama Ethereum DEX volume, not PulseX, and not the volume_24h field.";
+  "DefiLlama Ethereum DEX volume, not PulseX, and not the volume_24h field." +
+  PROTOCOL_LIST_NOTE;
 
 const DEFILLAMA_FEES_NOTE =
-  "DefiLlama Ethereum fees, not a gas quote and not a transaction.";
+  "DefiLlama Ethereum fees, not a gas quote and not a transaction." +
+  PROTOCOL_LIST_NOTE;
 
 const DEFILLAMA_STABLECOIN_NOTE =
-  "USD-pegged circulating stablecoin supply on Ethereum from DefiLlama. Other currency pegs are not included.";
+  "USD-pegged circulating stablecoin supply on Ethereum from DefiLlama. Other currency pegs are not included. leaders is a capped list of USD-pegged assets with a finite Ethereum circulating figure. A missing figure is omitted. leaders is null when that list was not read.";
 
 const DEFILLAMA_OPTIONS_NOTE =
-  "DefiLlama Ethereum options notional. Not PulseX, not DEX volume, and not the volume_24h field.";
+  "DefiLlama Ethereum options notional. Not PulseX, not DEX volume, and not the volume_24h field." +
+  PROTOCOL_LIST_NOTE;
 
 const DEFILLAMA_AGGREGATORS_NOTE =
-  "DefiLlama Ethereum aggregator volume. Not PulseX and not the volume_24h field.";
+  "DefiLlama Ethereum aggregator volume. Not PulseX and not the volume_24h field." +
+  PROTOCOL_LIST_NOTE;
 
 const ETHEREUM_MARKET_METHOD =
-  "DefiLlama /v2/chains Ethereum row, /v2/historicalChainTvl/Ethereum, overview/dexs/Ethereum, overview/fees/Ethereum, overview/options/Ethereum, overview/aggregators/Ethereum, and stablecoins.llama.fi/stablecoinchains. PulseX volume, pair counts, PLS price, and gainers are not filled.";
+  "DefiLlama /v2/chains Ethereum row, /v2/historicalChainTvl/Ethereum, overview/dexs/Ethereum, overview/fees/Ethereum, overview/options/Ethereum, overview/aggregators/Ethereum, stablecoins.llama.fi/stablecoinchains, and stablecoins. Protocol rows are capped and chart series are not copied. PulseX volume, pair counts, PLS price, and gainers are not filled.";
 
 /** Finite API numbers only. Missing and non-finite values are null. A real 0 stays 0. */
 function finiteOverviewField(body: unknown, key: string): number | null {
@@ -756,12 +796,91 @@ function finiteOverviewField(body: unknown, key: string): number | null {
   return numOrNull(rec[key]);
 }
 
+function leaderId(value: unknown): string | null {
+  if (typeof value === "string" && value.length > 0) return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return null;
+}
+
+/**
+ * Capped protocol rows from an overview body. Rows without a name or a finite
+ * total24h are omitted. Chart arrays and breakdown objects are not copied.
+ */
+export function selectEthereumProtocolLeaders(
+  body: unknown,
+  cap: number = ETHEREUM_PROTOCOL_LEADER_CAP,
+): EthereumProtocolLeader[] {
+  const rec = asRecord(body);
+  const rows = rec && Array.isArray(rec.protocols) ? rec.protocols : [];
+  const leaders: EthereumProtocolLeader[] = [];
+  for (const item of rows) {
+    const row = asRecord(item);
+    if (!row) continue;
+    const total = numOrNull(row.total24h);
+    const name = strOrNull(row.displayName) ?? strOrNull(row.name);
+    if (total === null || !name) continue;
+    leaders.push({
+      name,
+      slug: strOrNull(row.slug),
+      category: strOrNull(row.category),
+      total_24h: total,
+      change_1d: numOrNull(row.change_1d),
+    });
+  }
+  leaders.sort((a, b) => {
+    if (b.total_24h !== a.total_24h) return b.total_24h - a.total_24h;
+    return a.name.localeCompare(b.name);
+  });
+  const limit = Math.min(Math.max(cap, 1), ETHEREUM_PROTOCOL_LEADER_CAP);
+  return leaders.slice(0, limit);
+}
+
+/**
+ * USD-pegged assets with a finite Ethereum circulating figure.
+ * Null when the body is not the stablecoin asset list.
+ */
+export function selectEthereumStablecoinLeaders(
+  body: unknown,
+  cap: number = ETHEREUM_PROTOCOL_LEADER_CAP,
+): EthereumStablecoinLeader[] | null {
+  const rec = asRecord(body);
+  if (!rec || !Array.isArray(rec.peggedAssets)) return null;
+  const leaders: EthereumStablecoinLeader[] = [];
+  for (const item of rec.peggedAssets) {
+    const row = asRecord(item);
+    if (!row || row.pegType !== "peggedUSD") continue;
+    const name = strOrNull(row.name);
+    const chains = asRecord(row.chainCirculating);
+    const ethereum = asRecord(chains?.Ethereum);
+    const current = asRecord(ethereum?.current);
+    const circulating = current ? numOrNull(current.peggedUSD) : null;
+    if (!name || circulating === null) continue;
+    const previous = asRecord(ethereum?.circulatingPrevDay);
+    leaders.push({
+      name,
+      symbol: strOrNull(row.symbol),
+      id: leaderId(row.id),
+      circulating_usd: circulating,
+      circulating_previous_day_usd: previous ? numOrNull(previous.peggedUSD) : null,
+    });
+  }
+  leaders.sort((a, b) => {
+    if (b.circulating_usd !== a.circulating_usd) {
+      return b.circulating_usd - a.circulating_usd;
+    }
+    return a.name.localeCompare(b.name);
+  });
+  const limit = Math.min(Math.max(cap, 1), ETHEREUM_PROTOCOL_LEADER_CAP);
+  return leaders.slice(0, limit);
+}
+
 function normalizeEthereumDexSection(body: unknown): EthereumDefiLlamaDexSection {
   return {
     volume_24h: finiteOverviewField(body, "total24h"),
     volume_previous_24h: finiteOverviewField(body, "total48hto24h"),
     volume_7d: finiteOverviewField(body, "total7d"),
     change_1d: finiteOverviewField(body, "change_1d"),
+    protocols: selectEthereumProtocolLeaders(body),
     source: "defillama",
     note: DEFILLAMA_DEX_NOTE,
   };
@@ -775,6 +894,7 @@ function normalizeEthereumFeesSection(
     fees_previous_24h: finiteOverviewField(body, "total48hto24h"),
     fees_7d: finiteOverviewField(body, "total7d"),
     change_1d: finiteOverviewField(body, "change_1d"),
+    protocols: selectEthereumProtocolLeaders(body),
     source: "defillama",
     note: DEFILLAMA_FEES_NOTE,
   };
@@ -788,6 +908,7 @@ function normalizeEthereumOptionsSection(
     notional_previous_24h: finiteOverviewField(body, "total48hto24h"),
     notional_7d: finiteOverviewField(body, "total7d"),
     change_1d: finiteOverviewField(body, "change_1d"),
+    protocols: selectEthereumProtocolLeaders(body),
     source: "defillama",
     note: DEFILLAMA_OPTIONS_NOTE,
   };
@@ -801,17 +922,22 @@ function normalizeEthereumAggregatorsSection(
     volume_previous_24h: finiteOverviewField(body, "total48hto24h"),
     volume_7d: finiteOverviewField(body, "total7d"),
     change_1d: finiteOverviewField(body, "change_1d"),
+    protocols: selectEthereumProtocolLeaders(body),
     source: "defillama",
     note: DEFILLAMA_AGGREGATORS_NOTE,
   };
 }
 
 /** USD peg only. Other pegged* keys are not summed. */
-function normalizeEthereumStablecoins(body: unknown): EthereumStablecoinSection {
+function normalizeEthereumStablecoins(
+  body: unknown,
+  leaders: EthereumStablecoinLeader[] | null,
+): EthereumStablecoinSection {
   const row = findNamedChainRow(body, DEFILLAMA_ETHEREUM_CHAIN);
   const totals = row ? asRecord(row.totalCirculatingUSD) : null;
   return {
     circulating_usd: totals ? numOrNull(totals.peggedUSD) : null,
+    leaders,
     source: "defillama",
     note: DEFILLAMA_STABLECOIN_NOTE,
   };
@@ -819,22 +945,25 @@ function normalizeEthereumStablecoins(body: unknown): EthereumStablecoinSection 
 
 /**
  * Ethereum chain TVL from the public DefiLlama API, plus separate DEX,
- * fees, options, aggregator, and USD-stablecoin sections. A failed section
- * stays null and does not clear TVL. PulseX volume and gainers are not invented.
+ * fees, options, aggregator, and USD-stablecoin sections. Protocol rows are
+ * capped. A failed section stays null and does not clear TVL. PulseX volume
+ * and gainers are not invented.
  */
 export async function getEthereumMarketOverview(
   config: Pick<AppConfig, "httpTimeoutMs">,
   options: DefiLlamaFetchOptions = {},
 ): Promise<EthereumMarketOverview> {
-  const [chains, history, dex, fees, optionRows, aggregators, stables] = await Promise.all([
-    defillamaGetJson(buildDefiLlamaChainsUrl(), config, options),
-    defillamaGetJson(buildDefiLlamaHistoricalChainTvlUrl(), config, options),
-    defillamaGetJson(buildDefiLlamaDexOverviewUrl(), config, options),
-    defillamaGetJson(buildDefiLlamaFeesOverviewUrl(), config, options),
-    defillamaGetJson(buildDefiLlamaOptionsOverviewUrl(), config, options),
-    defillamaGetJson(buildDefiLlamaAggregatorsOverviewUrl(), config, options),
-    defillamaGetJson(buildDefiLlamaStablecoinChainsUrl(), config, options),
-  ]);
+  const [chains, history, dex, fees, optionRows, aggregators, stables, stableAssets] =
+    await Promise.all([
+      defillamaGetJson(buildDefiLlamaChainsUrl(), config, options),
+      defillamaGetJson(buildDefiLlamaHistoricalChainTvlUrl(), config, options),
+      defillamaGetJson(buildDefiLlamaDexOverviewUrl(), config, options),
+      defillamaGetJson(buildDefiLlamaFeesOverviewUrl(), config, options),
+      defillamaGetJson(buildDefiLlamaOptionsOverviewUrl(), config, options),
+      defillamaGetJson(buildDefiLlamaAggregatorsOverviewUrl(), config, options),
+      defillamaGetJson(buildDefiLlamaStablecoinChainsUrl(), config, options),
+      defillamaGetJson(buildDefiLlamaStablecoinsUrl(), config, options),
+    ]);
   const row = chains.ok
     ? findNamedChainRow(chains.body, DEFILLAMA_ETHEREUM_CHAIN)
     : null;
@@ -869,7 +998,12 @@ export async function getEthereumMarketOverview(
     defillama_aggregators: aggregators.ok
       ? normalizeEthereumAggregatorsSection(aggregators.body)
       : null,
-    stablecoins: stables.ok ? normalizeEthereumStablecoins(stables.body) : null,
+    stablecoins: stables.ok
+      ? normalizeEthereumStablecoins(
+          stables.body,
+          stableAssets.ok ? selectEthereumStablecoinLeaders(stableAssets.body) : null,
+        )
+      : null,
     method: ETHEREUM_MARKET_METHOD,
     confidence: row && daily.length > 0 ? "medium" : "low",
     advisory: true,

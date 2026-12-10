@@ -51,6 +51,7 @@ import {
 import { getTokenOverviewSoft } from "../src/data/explorer.js";
 import {
   ethCheckAddressRisk,
+  ethereumSupplyDistribution,
   ethHolderLeagues,
   ethTokenLiquidity,
   ethTokenPrice,
@@ -760,6 +761,33 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     expect(row.signing).toBe(false);
     expect(row.top_holders[0]?.tier).toBe("turtle");
     expect(JSON.stringify(row.same_address_comparison)).toMatch(/eHEX|bridged/);
+    expect(row.supply_distribution.total_supply).toBeNull();
+    expect(row.supply_distribution.holders[0]?.share).toBeNull();
+    expect(row.supply_distribution.sample_share).toBeNull();
+    expect(row.supply_distribution.note).toMatch(/not the full holder set/);
+  });
+
+  it("scales holder shares from raw balances and leaves a bad balance null", () => {
+    const row = ethereumSupplyDistribution(
+      [
+        { address: "0x0000000000000000000000000000000000000002", balance_raw: "25" },
+        { address: "0x0000000000000000000000000000000000000001", balance_raw: "75" },
+        { address: "0x0000000000000000000000000000000000000003", balance_raw: "nope" },
+      ],
+      "100",
+    );
+    expect(row.holders.map((holder) => holder.share)).toEqual([
+      "0.750000",
+      "0.250000",
+      null,
+    ]);
+    expect(row.sample_share).toBeNull();
+    const missing = ethereumSupplyDistribution(
+      [{ address: "0x0000000000000000000000000000000000000001", balance_raw: "10" }],
+      null,
+    );
+    expect(missing.holders[0]?.share).toBeNull();
+    expect(missing.sample_share).toBeNull();
   });
 
   it("prices and lists Ethereum liquidity from public pairs without inventing a quote-side price", async () => {

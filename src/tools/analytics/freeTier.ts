@@ -51,7 +51,11 @@ import {
   getEthereumMarketOverview,
   getEthereumTokenHistory,
 } from "../../data/defillama.js";
-import { researchChainField } from "../researchChainField.js";
+import {
+  ethereumQuotesField,
+  rejectQuotesOnPulseChain,
+  researchChainField,
+} from "../researchChainField.js";
 import { curatedBridgeBalances } from "../../data/omnibridge.js";
 import { ethGetTokenInfo } from "../chain/ethereumReads.js";
 import {
@@ -438,7 +442,9 @@ export function registerFreeTierAnalyticsTools(
       "liquidity_usd_estimate demotes absurd subgraph derivedUSD products (not invented ranks). " +
       "Ranking is heuristic/directional — not settlement-grade. " +
       "Optional chain=ethereum ranks tokens on the other side of public DexScreener Ethereum WETH pools " +
-      "(research-only, no signing, not a full-market or PulseX ranking). Omit chain for the PulseX subgraph ranking.",
+      "(research-only, no signing, not a full-market or PulseX ranking). " +
+      'quotes=major also includes USDC, USDT, and DAI pools. Omit quotes for WETH only. ' +
+      "Omit chain for the PulseX subgraph ranking.",
     category: "analytics",
     inputSchema: {
       sort_by: z
@@ -448,13 +454,16 @@ export function registerFreeTierAnalyticsTools(
       limit: z.number().int().min(1).max(100).default(20),
       version: versionSchema,
       chain: researchChainField,
+      quotes: ethereumQuotesField,
     },
     handler: async (args, cfg) => {
+      rejectQuotesOnPulseChain(args.chain, args.quotes);
       if (parseResearchChain(args.chain) === "ethereum") {
         return ok(
           await ethereumTopTokens(cfg, {
             sort_by: args.sort_by,
             limit: args.limit,
+            quotes: args.quotes,
           }),
         );
       }
@@ -551,7 +560,9 @@ export function registerFreeTierAnalyticsTools(
       "NOT USD — prefer reserves, get_token_price, or DexScreener by address for pricing. " +
       "Ranking is heuristic/directional — not settlement-grade. " +
       "Optional chain=ethereum ranks public DexScreener pools that include Ethereum WETH " +
-      "(research-only, no signing, not every Ethereum pair and not PulseX). Omit chain for PulseX.",
+      "(research-only, no signing, not every Ethereum pair and not PulseX). " +
+      'quotes=major also includes USDC, USDT, and DAI. Omit quotes for WETH only. ' +
+      "Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
       sort_by: z
@@ -560,13 +571,16 @@ export function registerFreeTierAnalyticsTools(
       limit: z.number().int().min(1).max(100).default(20),
       version: versionSchema,
       chain: researchChainField,
+      quotes: ethereumQuotesField,
     },
     handler: async (args, cfg) => {
+      rejectQuotesOnPulseChain(args.chain, args.quotes);
       if (parseResearchChain(args.chain) === "ethereum") {
         return ok(
           await ethereumTopPairs(cfg, {
             sort_by: args.sort_by,
             limit: args.limit,
+            quotes: args.quotes,
           }),
         );
       }
@@ -656,9 +670,11 @@ export function registerFreeTierAnalyticsTools(
       "PulseX factory + day data. Optional chain=ethereum reads DefiLlama " +
       "Ethereum TVL, the last 8 historical TVL points, and separate DefiLlama " +
       "sections for Ethereum DEX volume, fees, options notional, aggregator " +
-      "volume, and USD-pegged stablecoin circulation. Those sections are not " +
-      "PulseX. Volume, pair counts, PLS price, and gainers stay empty on that " +
-      "path. Omit chain for PulseX.",
+      "volume, and USD-pegged stablecoin circulation. Each section lists at most " +
+      "eight protocol rows with a finite 24h figure, and the stablecoin section " +
+      "lists USD assets with a finite Ethereum circulating figure. Those sections " +
+      "are not PulseX. Volume, pair counts, PLS price, and gainers stay empty on " +
+      "that path. Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
       version: versionSchema,
@@ -1007,16 +1023,22 @@ export function registerFreeTierAnalyticsTools(
       "transfer simulation). NOT a guarantee of honeypot status — labels " +
       "confidence and method. For screening only. " +
       "Optional chain=ethereum is a DexScreener WETH-pool heuristic " +
-      "(research-only, no signing, not a confirmed honeypot, no ABI scan). Omit chain for the PulseX screen.",
+      "(research-only, no signing, not a confirmed honeypot, no ABI scan). " +
+      'quotes=major also screens USDC, USDT, and DAI pools. Omit quotes for WETH only. ' +
+      "Omit chain for the PulseX screen.",
     category: "analytics",
     inputSchema: {
       limit: z.number().int().min(1).max(50).default(20),
       version: versionSchema,
       chain: researchChainField,
+      quotes: ethereumQuotesField,
     },
     handler: async (args, cfg) => {
+      rejectQuotesOnPulseChain(args.chain, args.quotes);
       if (parseResearchChain(args.chain) === "ethereum") {
-        return ok(await ethereumHoneypots(cfg, { limit: args.limit }));
+        return ok(
+          await ethereumHoneypots(cfg, { limit: args.limit, quotes: args.quotes }),
+        );
       }
       const limit = (args.limit as number) ?? 20;
       const version = asVersion(args.version);

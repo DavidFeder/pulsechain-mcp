@@ -12,6 +12,7 @@ import {
   getAddress,
   isAddressEqual,
   parseAbi,
+  toFunctionSelector,
   zeroAddress,
   type Address,
   type Hex,
@@ -38,6 +39,7 @@ import {
   SAME_ADDRESS_DISTINCTION,
   ethereumPairByAddress,
 } from "./researchChain.js";
+import { bridgeMessageOutcome, decodeAmbMessage } from "./ambMessage.js";
 import {
   chainIdForConfig,
   getPublicClient,
@@ -126,7 +128,41 @@ const MEDIATOR_ABI = parseAbi([
   "function sourceChainId() view returns (uint256)",
   "function destinationChainId() view returns (uint256)",
   "function mediatorBalance(address) view returns (uint256)",
+  "function interestImplementation(address) view returns (address)",
+  "function minCashThreshold(address) view returns (uint256)",
+  "function investedAmount(address) view returns (uint256)",
+  "function isInterestSupported(address) view returns (bool)",
+  "function interestAmount(address) view returns (uint256)",
+  "function forwardingRule(address,address,address) view returns (int256)",
+  "function requestGasLimit(bytes4) view returns (uint256)",
+  "function requestGasLimit(bytes4,address) view returns (uint256)",
 ]);
+
+/** Public execution selectors used by the gas-limit manager. Not a relay. */
+const BRIDGE_EXECUTION_SELECTORS = [
+  {
+    name: "handleBridgedTokens",
+    signature: "handleBridgedTokens(address,address,uint256)",
+  },
+  {
+    name: "handleNativeTokens",
+    signature: "handleNativeTokens(address,address,uint256)",
+  },
+  {
+    name: "handleBridgedTokensAndCall",
+    signature: "handleBridgedTokensAndCall(address,address,uint256,bytes)",
+  },
+  {
+    name: "handleNativeTokensAndCall",
+    signature: "handleNativeTokensAndCall(address,address,uint256,bytes)",
+  },
+  { name: "fixFailedMessage", signature: "fixFailedMessage(bytes32)" },
+] as const;
+
+/** MultiTokenForwardingRulesManager wildcard lane. */
+const FORWARDING_ANY = getAddress(
+  "0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF",
+);
 
 export const OMNIBRIDGE_MEDIATORS = [
   {
@@ -284,6 +320,18 @@ export interface MediatorStatus {
   /** owner() on the fee manager. Null when the fee manager or the view is absent. */
   feeManagerOwner?: Address | null;
   gasLimitManager?: Address | null;
+  /** Public ceilings on the gas-limit manager. Null when that manager is absent. */
+  gasLimitManagerState?: {
+    manager: Address;
+    defaultGasLimit: string | null;
+    selectors: Array<{
+      name: string;
+      selector: Hex;
+      gasLimit: string | null;
+      unset: boolean | null;
+    }>;
+    note: string;
+  } | null;
   forwardingRulesManager?: Address | null;
   tokenFactory?: Address | null;
   bridgeInterfacesVersion?: string | null;
@@ -384,6 +432,153 @@ async function tryViewResult<T>(
  * feeManagerContract() first. feeManager() when that view reverts or is zero.
  * The same fallback is used for the public getFee read.
  */
+const GAS_MANAGER_NOTE =
+  "A zero requestGasLimit mapping means unset, not a zero-gas transaction. This read does not relay.";
+
+async function readGasLimitManagerState(
+  client: PublicClient,
+  manager: Address | null,
+) {
+  if (!manager) return null;
+  const defaultGas = await tryView<bigint>(client, manager, "requestGasLimit");
+  const selectors = [];
+  for (const row of BRIDGE_EXECUTION_SELECTORS) {
+    const selector = toFunctionSelector(row.signature);
+    const specific = await tryView<bigint>(client, manager, "requestGasLimit", [
+      selector,
+    ]);
+    selectors.push({
+      name: row.name,
+      selector,
+      gasLimit: specific === undefined ? null : specific.toString(),
+      unset: specific === undefined ? null : specific === 0n,
+    });
+  }
+  return {
+    manager,
+    defaultGasLimit: defaultGas?.toString() ?? null,
+    selectors,
+    note: GAS_MANAGER_NOTE,
+  };
+}
+
+function chosenGas(
+  override: bigint | undefined,
+  specific: bigint | undefined,
+  fallback: bigint | undefined,
+): string | null {
+  const chosen =
+    override !== undefined && override !== 0n
+      ? override
+      : specific !== undefined && specific !== 0n
+        ? specific
+        : fallback;
+  return chosen === undefined ? null : chosen.toString();
+}
+
+async function readGasCeilings(
+  client: PublicClient,
+  mediator: Address,
+  token: Address,
+) {
+  const manager = nonZero(
+    await tryView<Address>(client, mediator, "gasLimitManager"),
+  );
+  if (!manager) return null;
+  const fallback = await tryView<bigint>(client, manager, "requestGasLimit");
+  const selectors = [];
+  for (const row of BRIDGE_EXECUTION_SELECTORS) {
+    const selector = toFunctionSelector(row.signature);
+    const specific = await tryView<bigint>(client, manager, "requestGasLimit", [
+      selector,
+    ]);
+    const override = await tryView<bigint>(client, manager, "requestGasLimit", [
+      selector,
+      token,
+    ]);
+    selectors.push({
+      name: row.name,
+      selector,
+      gasLimit: specific === undefined ? null : specific.toString(),
+      unset: specific === undefined ? null : specific === 0n,
+      tokenOverride: override === undefined ? null : override.toString(),
+      tokenUnset: override === undefined ? null : override === 0n,
+      effective: chosenGas(override, specific, fallback),
+    });
+  }
+  return {
+    manager,
+    token,
+    defaultGasLimit: fallback?.toString() ?? null,
+    selectors,
+    note: GAS_MANAGER_NOTE,
+  };
+}
+
+function forwardingLane(rule: bigint): string {
+  if (rule === 1n) return "oracle-driven";
+  if (rule === 0n) return "no token-wide rule";
+  if (rule === -1n) return "manual";
+  return "other";
+}
+
+async function readForwardingLane(
+  client: PublicClient,
+  mediator: Address,
+  token: Address,
+) {
+  const manager = nonZero(
+    await tryView<Address>(client, mediator, "forwardingRulesManager"),
+  );
+  if (!manager) return null;
+  const rule = await tryView<bigint>(client, manager, "forwardingRule", [
+    token,
+    FORWARDING_ANY,
+    FORWARDING_ANY,
+  ]);
+  if (rule === undefined) return null;
+  return {
+    manager,
+    token,
+    rule: rule.toString(),
+    lane: forwardingLane(rule),
+    note: "Token-wide forwardingRule(token, any, any). This is not a destination lane and not a relay.",
+  };
+}
+
+async function readInterestState(
+  client: PublicClient,
+  mediator: Address,
+  token: Address,
+) {
+  const implementation = nonZero(
+    await tryView<Address>(client, mediator, "interestImplementation", [token]),
+  );
+  const minCash = await tryView<bigint>(client, mediator, "minCashThreshold", [
+    token,
+  ]);
+  if (!implementation && minCash === undefined) return null;
+  const invested = implementation
+    ? await tryView<bigint>(client, implementation, "investedAmount", [token])
+    : undefined;
+  const supported = implementation
+    ? await tryView<boolean>(client, implementation, "isInterestSupported", [token])
+    : undefined;
+  const amount = implementation
+    ? await tryView<bigint>(client, implementation, "interestAmount", [token])
+    : undefined;
+  return {
+    mediator,
+    token,
+    implementation,
+    minCashThreshold: minCash?.toString() ?? null,
+    investedAmount: invested?.toString() ?? null,
+    isInterestSupported: supported ?? null,
+    interestAmount: amount?.toString() ?? null,
+    note: "Public interest views only. This read does not invest, withdraw, or pay interest.",
+  };
+}
+
 async function resolveFeeManager(
   client: PublicClient,
   mediator: Address,
@@ -447,6 +642,9 @@ async function readMediator(
   const gasLimitManager = live
     ? nonZero(await tryView<Address>(client, address, "gasLimitManager"))
     : undefined;
+  const gasLimitManagerState = !live
+    ? undefined
+    : await readGasLimitManagerState(client, gasLimitManager ?? null);
   const forwardingRulesManager = live
     ? nonZero(await tryView<Address>(client, address, "forwardingRulesManager"))
     : undefined;
@@ -496,6 +694,7 @@ async function readMediator(
     feeManagerReward,
     feeManagerOwner,
     gasLimitManager,
+    gasLimitManagerState,
     forwardingRulesManager,
     tokenFactory,
     bridgeInterfacesVersion: live ? formatBridgeVersion(interfaces) : undefined,
@@ -653,6 +852,23 @@ export interface BridgeMessageStatus {
   messageFixed: boolean | null;
   /** transactionHash(bytes32) on the AMB. Null when the word is zero or the view is absent. */
   transactionHash: Hex | null;
+  /** Public label from the views above. It does not execute or relay. */
+  outcome: "unavailable" | "failed" | "executed" | "pending" | "settled" | "not_stored";
+  /** Decoded AMB header when the stored payload has one. Null when nothing is stored. */
+  request: {
+    recognized: boolean;
+    messageId: Hex | null;
+    messageIdAgrees: boolean | null;
+    sender: Address | null;
+    executor: Address | null;
+    gasLimit: string | null;
+    dataType: number | null;
+    sourceChainId: string | null;
+    destinationChainId: string | null;
+    dataSelector: Hex | null;
+    dataByteLength: number | null;
+    note: string;
+  } | null;
   note: string;
 }
 
@@ -706,6 +922,7 @@ async function readMessageStatus(
   const hasStored = storedByteLength !== null;
   const status =
     failedSender || failedReceiver ? "failed" : hasStored ? "stored" : "not_stored";
+  const executedFlag = executed ?? null;
   return {
     chain: spec.chain,
     chainId: spec.chainId,
@@ -718,12 +935,19 @@ async function readMessageStatus(
     failedReceiver,
     failedDataHash,
     signaturesCollected: signed?.toString() ?? null,
-    executed: executed ?? null,
+    executed: executedFlag,
     numAffirmationsSigned: numAffirmationsSigned?.toString() ?? null,
     affirmationsSigned: affirmationsSigned ?? null,
     messagesSigned: messagesSigned ?? null,
     messageFixed: messageFixed ?? null,
     transactionHash,
+    outcome: bridgeMessageOutcome({
+      status,
+      executed: executedFlag,
+      transactionHash,
+      messageFixed: messageFixed ?? null,
+    }),
+    request: describeStoredRequest(stored, messageId),
     note:
       status === "failed"
         ? "AMB records this id as a failed message. messageHash is a public view. This read does not relay or retry it."
@@ -847,7 +1071,44 @@ function unavailableMessage(
     messagesSigned: null,
     messageFixed: null,
     transactionHash: null,
+    outcome: "unavailable",
+    request: null,
     note,
+  };
+}
+
+function describeStoredRequest(stored: Hex | undefined, messageId: Hex) {
+  if (!stored || hexByteLength(stored) === null) return null;
+  const decoded = decodeAmbMessage(stored);
+  if (!decoded) {
+    return {
+      recognized: false as const,
+      messageId: null,
+      messageIdAgrees: null,
+      sender: null,
+      executor: null,
+      gasLimit: null,
+      dataType: null,
+      sourceChainId: null,
+      destinationChainId: null,
+      dataSelector: null,
+      dataByteLength: null,
+      note: "The stored bytes are shorter than the public AMB header, so the request was not decoded. storedByteLength is the raw length. This read does not execute, relay, or retry.",
+    };
+  }
+  return {
+    recognized: true as const,
+    messageId: decoded.messageId,
+    messageIdAgrees: decoded.messageId.toLowerCase() === messageId.toLowerCase(),
+    sender: decoded.sender,
+    executor: decoded.executor,
+    gasLimit: decoded.gasLimit,
+    dataType: decoded.dataType,
+    sourceChainId: decoded.sourceChainId,
+    destinationChainId: decoded.destinationChainId,
+    dataSelector: decoded.dataSelector,
+    dataByteLength: decoded.dataByteLength,
+    note: "Public AMB header. Calldata is not returned. This read does not execute, relay, or retry.",
   };
 }
 
@@ -1335,6 +1596,49 @@ export async function bridgedTokenLookup(
     ethereum && !ambiguous
       ? await readEthereumMediatorLimits(config, ethereum)
       : null;
+  const tokenForViews = ethereum && !ambiguous && !onChainError ? ethereum : null;
+  const forwarding = {
+    pulsechain: tokenForViews
+      ? await readForwardingLane(client, HOME_TOKEN_MEDIATOR, tokenForViews)
+      : null,
+    ethereum: null as Awaited<ReturnType<typeof readForwardingLane>>,
+  };
+  const interest = {
+    pulsechain: tokenForViews
+      ? await readInterestState(client, HOME_TOKEN_MEDIATOR, tokenForViews)
+      : null,
+    ethereum: null as Awaited<ReturnType<typeof readInterestState>>,
+  };
+  const gasCeilings = {
+    pulsechain: tokenForViews
+      ? await readGasCeilings(client, HOME_TOKEN_MEDIATOR, tokenForViews)
+      : null,
+    ethereum: null as Awaited<ReturnType<typeof readGasCeilings>>,
+  };
+  if (tokenForViews && config.ethereumConfigured) {
+    try {
+      const ethClient = await getVerifiedEthereumClient(config);
+      forwarding.ethereum = await readForwardingLane(
+        ethClient,
+        ETHEREUM_TOKEN_MEDIATOR,
+        tokenForViews,
+      );
+      interest.ethereum = await readInterestState(
+        ethClient,
+        ETHEREUM_TOKEN_MEDIATOR,
+        tokenForViews,
+      );
+      gasCeilings.ethereum = await readGasCeilings(
+        ethClient,
+        ETHEREUM_TOKEN_MEDIATOR,
+        tokenForViews,
+      );
+    } catch {
+      forwarding.ethereum = null;
+      interest.ethereum = null;
+      gasCeilings.ethereum = null;
+    }
+  }
 
   const phex =
     ethereum !== null && isAddressEqual(ethereum, getAddress(HEX_ADDRESS));
@@ -1382,6 +1686,9 @@ export async function bridgedTokenLookup(
     pulseMediatorBalance,
     ethereumMediatorBalance,
     ethereumMediatorLimits,
+    forwarding,
+    interest,
+    gasCeilings,
     ethereumRpc: config.ethereumConfigured
       ? {
           configured: true,

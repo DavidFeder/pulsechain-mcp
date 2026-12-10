@@ -226,4 +226,29 @@ describe("ethereum swap-shaped research", () => {
     expect(seen.some((url) => url.includes("graph.pulsechain.com"))).toBe(false);
     expect(seen.some((url) => url.includes("eth.blockscout.com"))).toBe(true);
   });
+
+  it("rejects quotes together with a token filter and on a PulseChain call", async () => {
+    const handlers = new Map<string, (args: Record<string, unknown>) => Promise<{
+      content: Array<{ text: string }>;
+    }>>();
+    const server = {
+      registerTool: (name: string, ...rest: unknown[]) => {
+        const cb = rest[rest.length - 1];
+        if (typeof cb === "function") handlers.set(name, cb as never);
+      },
+    };
+    registerAdvancedAnalyticsTools(server as never, loadConfig({}));
+    const mixed = await handlers.get("get_recent_swaps")!({
+      chain: "ethereum",
+      token: AAA,
+      quotes: "major",
+    });
+    const mixedBody = JSON.parse(mixed.content[0]!.text) as { ok: boolean; error?: string };
+    expect(mixedBody.ok).toBe(false);
+    expect(mixedBody.error).toMatch(/quotes cannot be combined/);
+    const pulse = await handlers.get("get_smart_money_feed")!({ quotes: "weth" });
+    const pulseBody = JSON.parse(pulse.content[0]!.text) as { ok: boolean; error?: string };
+    expect(pulseBody.ok).toBe(false);
+    expect(pulseBody.error).toMatch(/chain="ethereum"/);
+  });
 });

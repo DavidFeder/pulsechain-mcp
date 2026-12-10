@@ -15,7 +15,12 @@ import { SAME_ADDRESS_DISTINCTION } from "../../data/researchChain.js";
 import type { AppConfig } from "../../types.js";
 import { assertAddress } from "../../utils/safety.js";
 import { ethereumExplorerRead } from "../chain/ethereumReads.js";
-import { ETHEREUM_WETH_ANCHOR } from "./ethereumRankings.js";
+import {
+  ETHEREUM_MAJOR_QUOTE_ANCHORS,
+  ETHEREUM_WETH_ANCHOR,
+  loadEthereumQuotePairs,
+  type EthereumQuoteUniverse,
+} from "./ethereumRankings.js";
 
 const WETH_NOTE =
   "On PulseChain that same WETH address is the state-fork copy, not bridged WETH.";
@@ -25,6 +30,12 @@ const ACTIVITY_NOTE =
   "swaps stays empty. A missing volume, liquidity, or transaction count stays null and is not scored as zero. " +
   "This is not PulseX. " +
   WETH_NOTE;
+
+const MAJOR_ACTIVITY_NOTE =
+  "DexScreener publishes pair volume and transaction counts, not individual swaps. " +
+  "swaps stays empty. A missing volume, liquidity, or transaction count stays null and is not scored as zero. " +
+  "This is not PulseX. " +
+  "Pools include Ethereum WETH, USDC, USDT, or DAI. On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
 
 /** Public Uniswap routers used only to classify explorer transactions. Not a spend list. */
 const ETHEREUM_ROUTERS: ReadonlyArray<{ name: string; address: Address }> = [
@@ -159,7 +170,11 @@ async function loadPairs(
   };
 }
 
-function stamp(sourceError: string | null) {
+function stamp(
+  sourceError: string | null,
+  universe: EthereumQuoteUniverse = "weth",
+  partial = false,
+) {
   return {
     chain: "ethereum" as const,
     chainId: ETHEREUM_CHAIN_ID,
@@ -168,45 +183,78 @@ function stamp(sourceError: string | null) {
     swaps: [] as const,
     source: "dexscreener" as const,
     source_error: sourceError,
+    universe,
+    partial,
+    anchors:
+      universe === "major"
+        ? ETHEREUM_MAJOR_QUOTE_ANCHORS.map((row) => row.address)
+        : [ETHEREUM_WETH_ANCHOR],
     anchor_address: ETHEREUM_WETH_ANCHOR,
-    identity_note: `${SAME_ADDRESS_DISTINCTION} ${WETH_NOTE}`,
+    identity_note: `${SAME_ADDRESS_DISTINCTION} ${
+      universe === "major"
+        ? "On PulseChain those WETH, USDC, USDT, and DAI addresses are state-fork copies, not bridged e* tokens."
+        : WETH_NOTE
+    }`,
   };
+}
+
+function activityNote(
+  universe: EthereumQuoteUniverse,
+  sourceError: string | null,
+  partial: boolean,
+  failure: string,
+): string {
+  const base = universe === "major" ? MAJOR_ACTIVITY_NOTE : ACTIVITY_NOTE;
+  if (partial) {
+    return `${base} One or more anchor reads failed, so this list is partial and was not treated as empty.`;
+  }
+  if (sourceError) return `${base} ${failure}`;
+  return base;
 }
 
 export async function ethereumSmartMoneyFeed(
   config: AppConfig,
-  input: { minUsd?: number; first?: number; skip?: number },
+  input: { minUsd?: number; first?: number; skip?: number; quotes?: unknown },
 ) {
   const minUsd = input.minUsd ?? 10_000;
   const first = input.first ?? 25;
   const skip = input.skip ?? 0;
-  const loaded = await loadPairs(config, {});
-  const ranked = loaded.pairs
-    .map(ethereumActivityRow)
-    .filter((row) => aboveMinUsd(row, minUsd))
-    .sort((a, b) => {
-      const volume = (b.volume_usd_h24 ?? -1) - (a.volume_usd_h24 ?? -1);
-      if (volume !== 0) return volume;
-      return a.pair_address.localeCompare(b.pair_address);
-    });
+  const loaded = await loadEthereumQuotePairs(config, input.quotes);
+  const closed = loaded.source_error !== null && !loaded.partial;
+  const ranked = closed
+    ? []
+    : loaded.pairs
+        .map(ethereumActivityRow)
+        .filter((row) => aboveMinUsd(row, minUsd))
+        .sort((a, b) => {
+          const volume = (b.volume_usd_h24 ?? -1) - (a.volume_usd_h24 ?? -1);
+          if (volume !== 0) return volume;
+          return a.pair_address.localeCompare(b.pair_address);
+        });
   const paged = pageRows(ranked, skip, first);
+  const major = loaded.universe === "major";
   return {
-    ...stamp(loaded.source_error),
+    ...stamp(loaded.source_error, loaded.universe, loaded.partial),
     minUsd,
-    count: loaded.source_error ? 0 : paged.page.length,
-    pools: loaded.source_error ? [] : paged.page,
-    incomplete: loaded.source_error ? false : paged.incomplete,
+    count: closed ? 0 : paged.page.length,
+    pools: closed ? [] : paged.page,
+    incomplete: closed ? false : paged.incomplete,
     thresholds: {
       defaultMinUsd: 10_000,
       appliedMinUsd: minUsd,
       definition:
         "High-signal here means DexScreener h24 volume strictly greater than minUsd. It is not a labeled whale database.",
     },
-    method: "DexScreener Ethereum WETH pools by 24h volume",
+    method: major
+      ? "DexScreener Ethereum WETH, USDC, USDT, and DAI pools by 24h volume"
+      : "DexScreener Ethereum WETH pools by 24h volume",
     confidence: "low" as const,
-    note: loaded.source_error
-      ? `${ACTIVITY_NOTE} The DexScreener read failed, so no pool was scored as quiet.`
-      : ACTIVITY_NOTE,
+    note: activityNote(
+      loaded.universe,
+      loaded.source_error,
+      loaded.partial,
+      "The DexScreener read failed, so no pool was scored as quiet.",
+    ),
   };
 }
 
@@ -218,10 +266,48 @@ export async function ethereumRecentActivity(
     minUsd?: number;
     first?: number;
     skip?: number;
+    quotes?: unknown;
   },
 ) {
   const first = input.first ?? 20;
   const skip = input.skip ?? 0;
+  if (!input.pair && !input.token) {
+    const loaded = await loadEthereumQuotePairs(config, input.quotes);
+    const closed = loaded.source_error !== null && !loaded.partial;
+    const ranked = closed
+      ? []
+      : loaded.pairs
+          .map(ethereumActivityRow)
+          .filter((row) => aboveMinUsd(row, input.minUsd))
+          .sort((a, b) => {
+            const tx = (b.tx_count_h24 ?? -1) - (a.tx_count_h24 ?? -1);
+            if (tx !== 0) return tx;
+            const volume = (b.volume_usd_h24 ?? -1) - (a.volume_usd_h24 ?? -1);
+            if (volume !== 0) return volume;
+            return a.pair_address.localeCompare(b.pair_address);
+          });
+    const paged = pageRows(ranked, skip, first);
+    return {
+      ...stamp(loaded.source_error, loaded.universe, loaded.partial),
+      count: 0,
+      activity: closed ? [] : paged.page,
+      activity_count: closed ? 0 : paged.page.length,
+      filter: {
+        pair: null,
+        token: null,
+        minUsd: input.minUsd ?? null,
+        scope: loaded.universe === "major" ? "major_quotes" : "weth_anchor",
+      },
+      incomplete: closed ? false : paged.incomplete,
+      method: "DexScreener Ethereum pair activity. Individual swaps are not in this source.",
+      note: activityNote(
+        loaded.universe,
+        loaded.source_error,
+        loaded.partial,
+        "The DexScreener read failed, so activity was not scored as zero.",
+      ),
+    };
+  }
   const loaded = await loadPairs(config, { pair: input.pair, token: input.token });
   const ranked = loaded.pairs
     .map(ethereumActivityRow)

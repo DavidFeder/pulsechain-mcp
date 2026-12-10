@@ -19,6 +19,7 @@ import {
 } from "../../data/dexscreener.js";
 import { ETHEREUM_USDC_ADDRESS } from "../../data/researchChain.js";
 import type { AppConfig } from "../../types.js";
+import { AppError } from "../../utils/errors.js";
 import { HEURISTIC_SCORE_HONESTY } from "./helpers.js";
 
 /** Ethereum WETH. On PulseChain this same address is the state-fork copy, not bridged WETH. */
@@ -43,6 +44,65 @@ const HONEYPOT_DISCLAIMER =
   "This is not a confirmed honeypot. Heuristic only — verify before trading.";
 
 const HONEYPOT_METHOD = "DexScreener WETH-pool screen";
+
+const MAJOR_HONEYPOT_METHOD = "DexScreener major-quote pool screen";
+
+/** Quote assets for quotes=major. On PulseChain these addresses are state-fork copies. */
+export const ETHEREUM_MAJOR_QUOTE_ANCHORS = [
+  { symbol: "WETH", address: FORK_WETH_ADDRESS },
+  { symbol: "USDC", address: ETHEREUM_USDC_ADDRESS },
+  { symbol: "USDT", address: FORK_USDT_ADDRESS },
+  { symbol: "DAI", address: FORK_DAI_ADDRESS },
+] as const;
+
+export type EthereumQuoteUniverse = "weth" | "major";
+
+const WETH_ANCHORS = new Map<string, string>([
+  [ETHEREUM_WETH_ANCHOR.toLowerCase(), "WETH"],
+]);
+
+const MAJOR_ANCHORS = new Map<string, string>(
+  ETHEREUM_MAJOR_QUOTE_ANCHORS.map((row) => [row.address.toLowerCase(), row.symbol]),
+);
+
+const MAJOR_PAIRS_NOTE =
+  "DexScreener pools that include Ethereum WETH, USDC, USDT, or DAI, not every Ethereum pair and not PulseX. " +
+  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
+
+const MAJOR_TOKENS_NOTE =
+  "Tokens on the other side of a DexScreener pool with Ethereum WETH, USDC, USDT, or DAI. " +
+  "Not a full-market ranking and not PulseX. " +
+  "On PulseChain those anchor addresses are state-fork copies, not bridged e* tokens.";
+
+const MAJOR_HONEYPOT_NOTE =
+  "Heuristic DexScreener screen of pools that include Ethereum WETH, USDC, USDT, or DAI. " +
+  "Not an ABI scan and not PulseX. " +
+  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
+
+const MAJOR_SCAM_METHOD =
+  "DexScreener major-quote screen: young pairs with high volume/liquidity, and thin liquidity with high buy/sell activity. LP-burn alerts are omitted.";
+
+const MAJOR_SCAM_NOTE =
+  "Heuristic DexScreener screen of pools that include Ethereum WETH, USDC, USDT, or DAI. " +
+  "Not an ABI scan, not PulseX, and not a confirmed scam. " +
+  "LP-burn alerts are omitted on this path and are not treated as clean. minBurnUsd is accepted and ignored. " +
+  "On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
+
+export function parseEthereumQuotes(value: unknown): EthereumQuoteUniverse {
+  if (value === undefined || value === "weth") return "weth";
+  if (value === "major") return "major";
+  throw new AppError('quotes must be "weth" or "major".', "VALIDATION_ERROR");
+}
+
+function anchorsFor(universe: EthereumQuoteUniverse): ReadonlyMap<string, string> {
+  return universe === "major" ? MAJOR_ANCHORS : WETH_ANCHORS;
+}
+
+function anchorAddresses(universe: EthereumQuoteUniverse): string[] {
+  return universe === "major"
+    ? ETHEREUM_MAJOR_QUOTE_ANCHORS.map((row) => row.address)
+    : [ETHEREUM_WETH_ANCHOR];
+}
 
 type RankSort = "volume" | "liquidity" | "tx_count";
 
@@ -110,14 +170,33 @@ function sideView(side: DexScreenerPairSummary["baseToken"]): TokenSide {
   };
 }
 
-/** Non-WETH side of a WETH pool. No PulseChain origin labels. */
-function counterpart(pair: DexScreenerPairSummary): TokenSide | null {
-  const weth = ETHEREUM_WETH_ANCHOR.toLowerCase();
+/**
+ * Non-anchor side of a pool. Anchor-to-anchor pools have no ranked token.
+ * The default anchor set is Ethereum WETH, which keeps the 1.2.9 lists.
+ */
+function counterpart(
+  pair: DexScreenerPairSummary,
+  anchors: ReadonlyMap<string, string> = WETH_ANCHORS,
+): TokenSide | null {
   const base = pair.baseToken.address.toLowerCase();
   const quote = pair.quoteToken.address.toLowerCase();
-  if (base === weth && quote !== weth && quote !== "") return sideView(pair.quoteToken);
-  if (quote === weth && base !== weth && base !== "") return sideView(pair.baseToken);
+  const baseIsAnchor = anchors.has(base);
+  const quoteIsAnchor = anchors.has(quote);
+  if (baseIsAnchor === quoteIsAnchor) return null;
+  if (baseIsAnchor && quote !== "") return sideView(pair.quoteToken);
+  if (quoteIsAnchor && base !== "") return sideView(pair.baseToken);
   return null;
+}
+
+function anchorHint(
+  pair: DexScreenerPairSummary,
+  anchors: ReadonlyMap<string, string>,
+): string {
+  return (
+    anchors.get(pair.baseToken.address.toLowerCase()) ??
+    anchors.get(pair.quoteToken.address.toLowerCase()) ??
+    ""
+  );
 }
 
 function priceUsd(pair: DexScreenerPairSummary): number | undefined {
@@ -199,6 +278,7 @@ export function aggregateEthereumWethTokens(
   pairs: readonly DexScreenerPairSummary[],
   sort: RankSort,
   limit: number,
+  anchors: ReadonlyMap<string, string> = WETH_ANCHORS,
 ): EthereumRankedToken[] {
   const key = metricKey(sort);
   const buckets = new Map<
@@ -207,7 +287,7 @@ export function aggregateEthereumWethTokens(
   >();
 
   for (const pair of pairs) {
-    const token = counterpart(pair);
+    const token = counterpart(pair, anchors);
     if (!token) continue;
     const metric = ethereumPairMetric(pair, sort);
     if (metric === undefined) continue;
@@ -253,7 +333,7 @@ export interface EthereumHoneypotRow {
   price_usd?: number;
   flags: string[];
   confidence: "low";
-  method: typeof HONEYPOT_METHOD;
+  method: string;
   disclaimer: string;
 }
 
@@ -267,11 +347,13 @@ function honeypotFlags(liquidity: number, volume: number): string[] {
 export function screenEthereumWethHoneypots(
   pairs: readonly DexScreenerPairSummary[],
   limit: number,
+  anchors: ReadonlyMap<string, string> = WETH_ANCHORS,
+  method: string = HONEYPOT_METHOD,
 ): EthereumHoneypotRow[] {
   const byAddress = new Map<string, EthereumHoneypotRow>();
 
   for (const pair of pairs) {
-    const token = counterpart(pair);
+    const token = counterpart(pair, anchors);
     if (!token) continue;
     if (CORE_ETHEREUM_SKIP.has(token.address)) continue;
     const volume = ethereumPairMetric(pair, "volume");
@@ -289,7 +371,7 @@ export function screenEthereumWethHoneypots(
       ...(px !== undefined ? { price_usd: px } : {}),
       flags,
       confidence: "low",
-      method: HONEYPOT_METHOD,
+      method,
       disclaimer: HONEYPOT_DISCLAIMER,
     };
     const previous = byAddress.get(token.address);
@@ -307,92 +389,162 @@ export function screenEthereumWethHoneypots(
     .slice(0, limit);
 }
 
+interface LoadedQuotePairs {
+  pairs: DexScreenerPairSummary[];
+  source_error: string | null;
+  partial: boolean;
+  universe: EthereumQuoteUniverse;
+}
+
+function dedupePairs(pairs: readonly DexScreenerPairSummary[]): DexScreenerPairSummary[] {
+  const seen = new Set<string>();
+  const out: DexScreenerPairSummary[] = [];
+  for (const pair of pairs) {
+    const key = pair.pairAddress.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(pair);
+  }
+  return out;
+}
+
 async function loadEthereumWethPairs(
   config: Pick<AppConfig, "httpTimeoutMs">,
   options: DexScreenerFetchOptions = {},
-): Promise<{ pairs: DexScreenerPairSummary[]; source_error: string | null }> {
+): Promise<LoadedQuotePairs> {
   const result = await getDexScreenerTokenPairs(config, ETHEREUM_WETH_ANCHOR, {
     chainId: "ethereum",
     ...options,
   });
-  if (!result.ok) return { pairs: [], source_error: result.reason };
-  return { pairs: result.data.pairs, source_error: null };
+  if (!result.ok) {
+    return { pairs: [], source_error: result.reason, partial: false, universe: "weth" };
+  }
+  return { pairs: result.data.pairs, source_error: null, partial: false, universe: "weth" };
 }
 
-function ethereumEnvelope(sourceError: string | null) {
+async function loadEthereumMajorPairs(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  options: DexScreenerFetchOptions = {},
+): Promise<LoadedQuotePairs> {
+  const errors: string[] = [];
+  const pairs: DexScreenerPairSummary[] = [];
+  let succeeded = 0;
+  for (const anchor of ETHEREUM_MAJOR_QUOTE_ANCHORS) {
+    const result = await getDexScreenerTokenPairs(config, anchor.address, {
+      chainId: "ethereum",
+      ...options,
+    });
+    if (!result.ok) {
+      errors.push(`${anchor.symbol}: ${result.reason}`);
+      continue;
+    }
+    succeeded += 1;
+    pairs.push(...result.data.pairs);
+  }
+  return {
+    pairs: dedupePairs(pairs),
+    source_error: errors.length > 0 ? errors.join("; ") : null,
+    partial: errors.length > 0 && succeeded > 0,
+    universe: "major",
+  };
+}
+
+export async function loadEthereumQuotePairs(
+  config: Pick<AppConfig, "httpTimeoutMs">,
+  quotes: unknown,
+  options: DexScreenerFetchOptions = {},
+): Promise<LoadedQuotePairs> {
+  const universe = parseEthereumQuotes(quotes);
+  return universe === "major"
+    ? loadEthereumMajorPairs(config, options)
+    : loadEthereumWethPairs(config, options);
+}
+
+function usablePairs(loaded: LoadedQuotePairs): boolean {
+  return loaded.source_error === null || loaded.partial;
+}
+
+function ethereumEnvelope(loaded: LoadedQuotePairs) {
   return {
     chain: "ethereum" as const,
     chainId: ETHEREUM_CHAIN_ID,
     researchOnly: true as const,
     signing: false as const,
+    universe: loaded.universe,
+    anchors: anchorAddresses(loaded.universe),
     anchor_address: ETHEREUM_WETH_ANCHOR,
+    partial: loaded.partial,
     source: "dexscreener" as const,
-    source_error: sourceError,
+    source_error: loaded.source_error,
     rankingKind: HEURISTIC_SCORE_HONESTY.scoreKind,
     settlementGrade: HEURISTIC_SCORE_HONESTY.settlementGrade,
   };
 }
 
+function partialNote(base: string, loaded: LoadedQuotePairs): string {
+  if (!loaded.partial) return base;
+  return `${base} One or more anchor reads failed, so this list is partial and was not treated as empty.`;
+}
+
 export async function ethereumTopPairs(
   config: Pick<AppConfig, "httpTimeoutMs">,
-  args: { sort_by?: unknown; limit?: unknown },
+  args: { sort_by?: unknown; limit?: unknown; quotes?: unknown },
   fetchOptions: DexScreenerFetchOptions = {},
 ) {
   const sortBy = asSort(args.sort_by);
   const limit = clampLimit(args.limit, 20, 100);
-  const loaded = await loadEthereumWethPairs(config, fetchOptions);
+  const loaded = await loadEthereumQuotePairs(config, args.quotes, fetchOptions);
+  const note = loaded.universe === "major" ? MAJOR_PAIRS_NOTE : PAIRS_NOTE;
   return {
-    ...ethereumEnvelope(loaded.source_error),
+    ...ethereumEnvelope(loaded),
     sort_by: sortBy,
-    pairs: loaded.source_error
-      ? []
-      : rankEthereumWethPairs(loaded.pairs, sortBy, limit),
-    note: PAIRS_NOTE,
+    pairs: usablePairs(loaded)
+      ? rankEthereumWethPairs(loaded.pairs, sortBy, limit)
+      : [],
+    note: partialNote(note, loaded),
   };
 }
 
 export async function ethereumTopTokens(
   config: Pick<AppConfig, "httpTimeoutMs">,
-  args: { sort_by?: unknown; limit?: unknown },
+  args: { sort_by?: unknown; limit?: unknown; quotes?: unknown },
   fetchOptions: DexScreenerFetchOptions = {},
 ) {
   const sortBy = asSort(args.sort_by);
   const limit = clampLimit(args.limit, 20, 100);
-  const loaded = await loadEthereumWethPairs(config, fetchOptions);
+  const loaded = await loadEthereumQuotePairs(config, args.quotes, fetchOptions);
+  const anchors = anchorsFor(loaded.universe);
+  const note = loaded.universe === "major" ? MAJOR_TOKENS_NOTE : TOKENS_NOTE;
   return {
-    ...ethereumEnvelope(loaded.source_error),
+    ...ethereumEnvelope(loaded),
     sort_by: sortBy,
-    tokens: loaded.source_error
-      ? []
-      : aggregateEthereumWethTokens(loaded.pairs, sortBy, limit),
-    note: TOKENS_NOTE,
+    tokens: usablePairs(loaded)
+      ? aggregateEthereumWethTokens(loaded.pairs, sortBy, limit, anchors)
+      : [],
+    note: partialNote(note, loaded),
   };
 }
 
 export async function ethereumHoneypots(
   config: Pick<AppConfig, "httpTimeoutMs">,
-  args: { limit?: unknown },
+  args: { limit?: unknown; quotes?: unknown },
   fetchOptions: DexScreenerFetchOptions = {},
 ) {
   const limit = clampLimit(args.limit, 20, 50);
-  const loaded = await loadEthereumWethPairs(config, fetchOptions);
-  const honeypots = loaded.source_error
-    ? []
-    : screenEthereumWethHoneypots(loaded.pairs, limit);
+  const loaded = await loadEthereumQuotePairs(config, args.quotes, fetchOptions);
+  const major = loaded.universe === "major";
+  const method = major ? MAJOR_HONEYPOT_METHOD : HONEYPOT_METHOD;
+  const honeypots = usablePairs(loaded)
+    ? screenEthereumWethHoneypots(loaded.pairs, limit, anchorsFor(loaded.universe), method)
+    : [];
   return {
-    chain: "ethereum" as const,
-    chainId: ETHEREUM_CHAIN_ID,
-    researchOnly: true as const,
-    signing: false as const,
-    anchor_address: ETHEREUM_WETH_ANCHOR,
+    ...ethereumEnvelope(loaded),
     honeypots,
     count: honeypots.length,
     confidence: "low" as const,
-    method: HONEYPOT_METHOD,
+    method,
     disclaimer: HONEYPOT_DISCLAIMER,
-    source: "dexscreener" as const,
-    source_error: loaded.source_error,
-    note: HONEYPOT_NOTE,
+    note: partialNote(major ? MAJOR_HONEYPOT_NOTE : HONEYPOT_NOTE, loaded),
     ...HEURISTIC_SCORE_HONESTY,
   };
 }
@@ -462,16 +614,22 @@ function h24TradeCounts(
  */
 export function screenEthereumWethScamAlerts(
   pairs: readonly DexScreenerPairSummary[],
-  options: { maxAgeDays?: unknown; first?: unknown; nowMs?: number } = {},
+  options: {
+    maxAgeDays?: unknown;
+    first?: unknown;
+    nowMs?: number;
+    anchors?: ReadonlyMap<string, string>;
+  } = {},
 ): EthereumScamAlert[] {
   const maxAgeDays = clampDays(options.maxAgeDays);
   const first = clampLimit(options.first, 25, 50);
   const nowMs = options.nowMs ?? Date.now();
+  const anchors = options.anchors ?? WETH_ANCHORS;
   const thinAgeCap = Math.min(THIN_MAX_AGE_DAYS, maxAgeDays);
   const alerts: EthereumScamAlert[] = [];
 
   for (const pair of pairs) {
-    const token = counterpart(pair);
+    const token = counterpart(pair, anchors);
     if (!token) continue;
     if (CORE_ETHEREUM_SKIP.has(token.address)) continue;
 
@@ -479,7 +637,7 @@ export function screenEthereumWethScamAlerts(
     const age = createdMs === undefined ? undefined : ageInDays(createdMs, nowMs);
     const volume = ethereumPairMetric(pair, "volume");
     const liquidity = ethereumPairMetric(pair, "liquidity");
-    const hints = [token.symbol, "WETH"].filter((item) => item !== "");
+    const hints = [token.symbol, anchorHint(pair, anchors)].filter((item) => item !== "");
 
     if (
       age !== undefined &&
@@ -554,29 +712,26 @@ export async function ethereumScamAlerts(
     maxAgeDays?: unknown;
     minBurnUsd?: unknown;
     nowMs?: number;
+    quotes?: unknown;
   } = {},
   fetchOptions: DexScreenerFetchOptions = {},
 ) {
-  const loaded = await loadEthereumWethPairs(config, fetchOptions);
-  const alerts = loaded.source_error
-    ? []
-    : screenEthereumWethScamAlerts(loaded.pairs, {
+  const loaded = await loadEthereumQuotePairs(config, args.quotes, fetchOptions);
+  const major = loaded.universe === "major";
+  const alerts = usablePairs(loaded)
+    ? screenEthereumWethScamAlerts(loaded.pairs, {
         maxAgeDays: args.maxAgeDays,
         first: args.first,
         nowMs: args.nowMs,
-      });
+        anchors: anchorsFor(loaded.universe),
+      })
+    : [];
   return {
-    chain: "ethereum" as const,
-    chainId: ETHEREUM_CHAIN_ID,
-    researchOnly: true as const,
-    signing: false as const,
-    anchor_address: ETHEREUM_WETH_ANCHOR,
+    ...ethereumEnvelope(loaded),
     alerts,
     count: alerts.length,
-    source: "dexscreener" as const,
-    source_error: loaded.source_error,
-    method: ETHEREUM_SCAM_METHOD,
-    note: ETHEREUM_SCAM_NOTE,
+    method: major ? MAJOR_SCAM_METHOD : ETHEREUM_SCAM_METHOD,
+    note: partialNote(major ? MAJOR_SCAM_NOTE : ETHEREUM_SCAM_NOTE, loaded),
     minBurnUsdIgnored: true as const,
     lpBurnAlerts: "omitted" as const,
     ...HEURISTIC_SCORE_HONESTY,

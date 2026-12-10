@@ -44,6 +44,7 @@ import type { AppConfig } from "../../types.js";
 import { ok } from "../../utils/result.js";
 import { registerTool } from "../define.js";
 import { ethGetLogs, ethereumExplorerRead } from "../chain/ethereumReads.js";
+import { ethereumSupplyDistribution } from "./ethereumSurface.js";
 import { researchChainField } from "../researchChainField.js";
 
 const addressSchema = z
@@ -83,7 +84,8 @@ export function registerTierATools(
       "and a top-holders sample when available. Public " +
       `${explorerUiHost(config.explorerApi)} (v1+v2); ` +
       "fail-soft with source labels. Not a price oracle. " +
-      "Optional chain=ethereum uses the Ethereum explorer (research-only, no signing).",
+      "Optional chain=ethereum uses the Ethereum explorer and adds a supply-share sample for the holders it returns (research-only, no signing). " +
+      "A missing supply leaves those shares null. Omit chain and the PulseChain payload is unchanged.",
     category: "analytics",
     inputSchema: {
       contractAddress: addressSchema.describe("Token contract address"),
@@ -104,8 +106,24 @@ export function registerTierATools(
           holderLimit,
           ...ethereumExplorerRead(cfg),
         });
+        if (!result.ok) {
+          return ok({
+            ...result,
+            ...ethereumSameAddressFields(contractAddress),
+          });
+        }
         return ok({
           ...result,
+          data: {
+            ...result.data,
+            supply_distribution: ethereumSupplyDistribution(
+              result.data.topHolders.map((holder) => ({
+                address: holder.address,
+                balance_raw: holder.value,
+              })),
+              result.data.totalSupply ?? null,
+            ),
+          },
           ...ethereumSameAddressFields(contractAddress),
         });
       }
@@ -123,7 +141,8 @@ export function registerTierATools(
     description:
       "Fetch verified contract ABI (+ light verification meta) from BlockScout. " +
       "Fail-soft when unverified or explorer errors. source=blockscout. " +
-      "Optional chain=ethereum uses the Ethereum explorer (research-only, no signing).",
+      "Optional chain=ethereum uses the Ethereum explorer and adds EVM version, optimizer runs, and license when the explorer reports them (research-only, no signing). " +
+      "Omit chain and those fields stay off the PulseChain payload.",
     category: "analytics",
     inputSchema: {
       address: addressSchema.describe("Contract address"),
@@ -132,11 +151,10 @@ export function registerTierATools(
     handler: async (args, cfg) => {
       const address = String(args.address);
       if (parseResearchChain(args.chain) === "ethereum") {
-        const result = await getContractAbiSoft(
-          cfg,
-          address,
-          ethereumExplorerRead(cfg),
-        );
+        const result = await getContractAbiSoft(cfg, address, {
+          ...ethereumExplorerRead(cfg),
+          extendedVerification: true,
+        });
         return ok({ ...result, ...ethereumSameAddressFields(address) });
       }
       const result = await getContractAbiSoft(cfg, address);

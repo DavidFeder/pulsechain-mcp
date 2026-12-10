@@ -1078,6 +1078,120 @@ describe("ethereum WETH rankings", () => {
     expect(pairs[0]?.price_usd).toBe(2);
     expect(urls.some((url) => url.includes("example.com"))).toBe(false);
     expect(urls.some((url) => url.includes("/token-pairs/v1/ethereum/"))).toBe(true);
+    expect(urls.some((url) => url.toLowerCase().includes("0xa0b86991"))).toBe(false);
+  });
+
+  it("quotes=major adds USDC, USDT, and DAI and rejects quotes on PulseChain", async () => {
+    const { ETHEREUM_USDC_ADDRESS } = await import("../src/data/researchChain.js");
+    const { FORK_DAI_ADDRESS, FORK_USDT_ADDRESS, FORK_WETH_ADDRESS } = await import(
+      "../src/constants.js"
+    );
+    const { resetDexScreenerSpacing } = await import("../src/data/dexscreener.js");
+    resetDexScreenerSpacing();
+    const shared = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const alt = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const altToken = "0x9999999999999999999999999999999999999999";
+    const row = (
+      pairAddress: string,
+      base: { address: string; symbol: string; name: string },
+      quote: { address: string; symbol: string; name: string },
+    ) => ({
+      chainId: "ethereum",
+      dexId: "uniswap",
+      url: `https://dexscreener.com/ethereum/${pairAddress}`,
+      pairAddress,
+      baseToken: base,
+      quoteToken: quote,
+      volume: { h24: 40 },
+      liquidity: { usd: 1000 },
+      priceUsd: "1",
+    });
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (url: string) => {
+      const text = String(url).toLowerCase();
+      urls.push(text);
+      const weth = {
+        address: FORK_WETH_ADDRESS,
+        symbol: "WETH",
+        name: "Wrapped Ether",
+      };
+      const usdc = {
+        address: ETHEREUM_USDC_ADDRESS,
+        symbol: "USDC",
+        name: "USD Coin",
+      };
+      if (text.includes(FORK_WETH_ADDRESS.toLowerCase())) {
+        return new Response(
+          JSON.stringify([
+            row(shared, { address: altToken, symbol: "ALT", name: "Alt" }, weth),
+          ]),
+          { status: 200 },
+        );
+      }
+      if (text.includes(ETHEREUM_USDC_ADDRESS.toLowerCase())) {
+        return new Response(
+          JSON.stringify([
+            row(shared, { address: altToken, symbol: "ALT", name: "Alt" }, weth),
+            row(alt, { address: altToken, symbol: "ALT", name: "Alt" }, usdc),
+          ]),
+          { status: 200 },
+        );
+      }
+      if (text.includes(FORK_USDT_ADDRESS.toLowerCase())) {
+        return new Response("nope", { status: 503 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+    const { ethereumTopPairs, ethereumTopTokens } = await import(
+      "../src/tools/analytics/ethereumRankings.js"
+    );
+    const opts = { fetchImpl: fetchImpl as unknown as typeof fetch, skipSpacing: true };
+    const ranked = await ethereumTopPairs(
+      { httpTimeoutMs: 1000 },
+      { quotes: "major", limit: 10 },
+      opts,
+    );
+    expect(ranked.universe).toBe("major");
+    expect(ranked.partial).toBe(true);
+    expect(ranked.source_error).toMatch(/USDT/);
+    expect(ranked.pairs.map((pair) => pair.pair_address)).toEqual([shared, alt]);
+    expect(ranked.anchors).toEqual([
+      FORK_WETH_ADDRESS,
+      ETHEREUM_USDC_ADDRESS,
+      FORK_USDT_ADDRESS,
+      FORK_DAI_ADDRESS,
+    ]);
+    expect(ranked.note).toMatch(/partial/);
+    const tokens = await ethereumTopTokens(
+      { httpTimeoutMs: 1000 },
+      { quotes: "major", limit: 10 },
+      opts,
+    );
+    expect(tokens.tokens.some((token) => token.symbol === "ALT")).toBe(true);
+    expect(
+      tokens.tokens.some((token) => token.address === FORK_WETH_ADDRESS.toLowerCase()),
+    ).toBe(false);
+    urls.length = 0;
+    resetDexScreenerSpacing();
+    await ethereumTopPairs({ httpTimeoutMs: 1000 }, { limit: 5 }, opts);
+    expect(urls.some((url) => url.includes(ETHEREUM_USDC_ADDRESS.toLowerCase()))).toBe(
+      false,
+    );
+    expect(urls.some((url) => url.includes(FORK_WETH_ADDRESS.toLowerCase()))).toBe(true);
+
+    const { handlers, server } = captureToolHandlers();
+    const { registerFreeTierAnalyticsTools } = await import(
+      "../src/tools/analytics/freeTier.js"
+    );
+    const { resetToolRegistry } = await import("../src/tools/define.js");
+    resetToolRegistry();
+    registerFreeTierAnalyticsTools(server as never, baseConfig);
+    const rejected = await handlers.get("get_top_tokens")!({
+      quotes: "major",
+    });
+    const body = parseToolJson(rejected);
+    expect(body.ok).toBe(false);
+    expect(body.error).toMatch(/quotes/);
   });
 });
 
