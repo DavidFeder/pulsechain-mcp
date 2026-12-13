@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+`get_block` no longer reports 0 transactions when an RPC block header omits `transactions` or returns a non-array. The read fails with an RPC error. A multi-RPC list tries the next endpoint for that call and does not cool down the node that omitted the field. An empty `transactions` array still returns 0. A null block is still not found and does not fail over. The Ethereum `get_block` path uses the same rule. No wallet, spend-cap, or allowlist changes.
+
 `kill_switch` and `revoke` are a sticky emergency stop. They set `enabled=false` and `killed=true` and reject that wallet's not-yet-broadcast pending proposals. `set_agent_policy` refuses `killed=false`. Clear a kill only out-of-band by editing the wallet JSON outside the process. Rejected proposals stay rejected. Execute still re-checks the live kill flag. No spend caps, allowlists, or confirm gates were added.
 
 ## [1.2.13] - 2026-12-10

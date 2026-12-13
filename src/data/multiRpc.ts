@@ -14,6 +14,7 @@ import {
   RPC_UNHEALTHY_COOLDOWN_MS,
 } from "../constants.js";
 import { logger } from "../logger.js";
+import { rpcBlockOmitsTransactions } from "./blockTransactions.js";
 import type {
   PulseNetwork,
   RpcEndpointStatus,
@@ -602,6 +603,11 @@ export function createMultiRpcTransport(options: {
       const to = st?.timeoutMs ?? timeoutMs;
 
       let lastError: unknown;
+      // Header that answered without a transactions array. Returned only when
+      // no endpoint included the array, so get_block can fail closed.
+      // Header-only reads can still use that payload. Not a transport failure:
+      // the node answered, so it is not cooled down.
+      let incompleteBlock: unknown;
       for (const url of ordered) {
         try {
           const { result, latencyMs } = await postJsonRpc(
@@ -611,6 +617,19 @@ export function createMultiRpcTransport(options: {
             to,
             fetchImpl,
           );
+          if (rpcBlockOmitsTransactions(method, result)) {
+            incompleteBlock = result;
+            const blockId =
+              Array.isArray(params) && typeof params[0] === "string"
+                ? params[0]
+                : undefined;
+            logger.warn("RPC block omitted transactions field", {
+              url,
+              method,
+              ...(blockId ? { block: blockId } : {}),
+            });
+            continue;
+          }
           markRpcSuccess(url, latencyMs, pool);
           return result;
         } catch (err) {
@@ -628,6 +647,10 @@ export function createMultiRpcTransport(options: {
           markRpcSuccess(url, Number.isFinite(lat) ? lat : undefined, pool);
           throw err;
         }
+      }
+
+      if (incompleteBlock !== undefined) {
+        return incompleteBlock;
       }
 
       throw formatAllEndpointsFailed(

@@ -1,6 +1,8 @@
 import {
   createPublicClient,
+  formatBlock,
   formatEther,
+  numberToHex,
   type Address,
   type Chain,
   type EstimateGasParameters,
@@ -22,6 +24,7 @@ import {
 import type { AppConfig, NetworkMismatchInfo } from "../types.js";
 import { RpcError, mapUnknownError, rpcErrorForChain } from "../utils/errors.js";
 import { assertAddress, assertTxHash } from "../utils/safety.js";
+import { transactionCountFromRpcBlock } from "./blockTransactions.js";
 import {
   createMultiRpcTransport,
   getActiveRpcUrl,
@@ -227,10 +230,7 @@ export async function getNativeBalance(
   }
 }
 
-export async function getBlock(
-  config: AppConfig,
-  blockNumberOrTag?: bigint | "latest" | "earliest" | "pending",
-): Promise<{
+export type BlockSummary = {
   number: string | null;
   hash: string | null;
   timestamp: string;
@@ -239,35 +239,61 @@ export async function getBlock(
   gasUsed: string;
   gasLimit: string;
   baseFeePerGas: string | null;
-  transactions: string[] | number;
-}> {
-  try {
-    const client = getPublicClient(config);
-    const block =
-      blockNumberOrTag === undefined || blockNumberOrTag === "latest"
-        ? await client.getBlock({ blockTag: "latest" })
-        : typeof blockNumberOrTag === "bigint"
-          ? await client.getBlock({ blockNumber: blockNumberOrTag })
-          : await client.getBlock({ blockTag: blockNumberOrTag });
+  /** Transaction count. An empty array is 0. A missing field is an error. */
+  transactions: number;
+};
 
-    return {
-      number: block.number !== null ? block.number.toString() : null,
-      hash: block.hash,
-      timestamp: block.timestamp.toString(),
-      parentHash: block.parentHash,
-      miner: block.miner,
-      gasUsed: block.gasUsed.toString(),
-      gasLimit: block.gasLimit.toString(),
-      baseFeePerGas:
-        block.baseFeePerGas !== null && block.baseFeePerGas !== undefined
-          ? block.baseFeePerGas.toString()
-          : null,
-      // Return count for large blocks; full hash list can be huge
-      transactions: Array.isArray(block.transactions)
-        ? block.transactions.length
-        : 0,
-    };
+/**
+ * Block summary from the raw eth_getBlockByNumber payload.
+ * Counts `transactions` before viem formatting, which turns a missing field into [].
+ */
+export async function fetchBlockSummary(
+  client: PublicClient,
+  blockNumberOrTag?: bigint | "latest" | "earliest" | "pending",
+): Promise<BlockSummary> {
+  const blockParam =
+    blockNumberOrTag === undefined || blockNumberOrTag === "latest"
+      ? "latest"
+      : typeof blockNumberOrTag === "bigint"
+        ? numberToHex(blockNumberOrTag)
+        : blockNumberOrTag;
+
+  const raw = await client.request({
+    method: "eth_getBlockByNumber",
+    params: [blockParam, false],
+  });
+  if (raw === null || raw === undefined) {
+    throw new Error(`Block not found: ${blockParam}`);
+  }
+
+  const transactions = transactionCountFromRpcBlock(raw);
+  const block = formatBlock(raw);
+
+  return {
+    number: block.number !== null ? block.number.toString() : null,
+    hash: block.hash,
+    timestamp: block.timestamp.toString(),
+    parentHash: block.parentHash,
+    miner: block.miner,
+    gasUsed: block.gasUsed.toString(),
+    gasLimit: block.gasLimit.toString(),
+    baseFeePerGas:
+      block.baseFeePerGas !== null && block.baseFeePerGas !== undefined
+        ? block.baseFeePerGas.toString()
+        : null,
+    // Count only. A full hash list can be huge.
+    transactions,
+  };
+}
+
+export async function getBlock(
+  config: AppConfig,
+  blockNumberOrTag?: bigint | "latest" | "earliest" | "pending",
+): Promise<BlockSummary> {
+  try {
+    return await fetchBlockSummary(getPublicClient(config), blockNumberOrTag);
   } catch (err) {
+    if (err instanceof RpcError) throw err;
     throw new RpcError(
       err instanceof Error ? err.message : "Failed to fetch block",
     );
