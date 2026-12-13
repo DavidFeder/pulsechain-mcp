@@ -24,6 +24,7 @@ import { assertAddress } from "../../utils/safety.js";
 import {
   getAccountTokenTransfers,
   getAccountTxList,
+  getContractCreation,
   getContractSourceCode,
   getTokenInfo,
 } from "../../data/explorer.js";
@@ -449,6 +450,25 @@ function explorerTokenFields(value: unknown): {
   return { name, symbol, decimals };
 }
 
+function creationRecord(raw: unknown): {
+  contract_creator: string | null;
+  creation_tx_hash: string | null;
+} {
+  const empty = { contract_creator: null, creation_tx_hash: null };
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const row = list[0];
+  if (!row || typeof row !== "object") return empty;
+  const record = row as Record<string, unknown>;
+  const creator = record.contractCreator ?? record.creatorAddress ?? record.creator;
+  const tx = record.txHash ?? record.hash;
+  return {
+    contract_creator:
+      typeof creator === "string" && creator.trim() !== "" ? creator : null,
+    creation_tx_hash:
+      typeof tx === "string" && /^0x[a-fA-F0-9]{64}$/.test(tx) ? tx : null,
+  };
+}
+
 function softVerificationFields(source: unknown): {
   verified: boolean;
   contract_name: string | null;
@@ -527,6 +547,13 @@ export async function ethGetTokenInfo(config: AppConfig, address: string) {
     verification = softVerificationFields(null);
   }
 
+  let creation: ReturnType<typeof creationRecord>;
+  try {
+    creation = creationRecord(await getContractCreation(config, addr, read));
+  } catch {
+    creation = { contract_creator: null, creation_tx_hash: null };
+  }
+
   const decimalsKnown = decimals !== undefined;
   const totalSupplyRaw =
     rpcSupply !== undefined ? rpcSupply.toString() : (explorerSupply ?? null);
@@ -558,11 +585,12 @@ export async function ethGetTokenInfo(config: AppConfig, address: string) {
     total_supply_source:
       rpcSupply !== undefined ? "rpc" : explorerSupply !== undefined ? "explorer" : null,
     ...verification,
+    ...creation,
     chainId: ETHEREUM_CHAIN_ID,
     source: rpcError ? "ethereum_explorer" : "ethereum_rpc",
     pulsechain_subgraph: false,
     partial: Boolean(rpcError || explorerError),
-    note: `${ETHEREUM_RESEARCH_NOTE} verified is a soft explorer source-code hint; SourceCode and ABI bodies are not returned.`,
+    note: `${ETHEREUM_RESEARCH_NOTE} verified is a soft explorer source-code hint; SourceCode and ABI bodies are not returned. contract_creator and creation_tx_hash are the public creation record. A missing record stays null.`,
     explorer: explorerTokenUrl(targets.explorerApi, addr),
     ...(rpcError ? { rpc_error: rpcError } : {}),
     ...(explorerError ? { explorer_error: explorerError } : {}),

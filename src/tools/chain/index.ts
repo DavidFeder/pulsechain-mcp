@@ -645,8 +645,9 @@ export function registerChainTools(
       "A missing count stays null and is not treated as zero. Signature bytes are not returned. " +
       "A stored payload long enough for the public AMB header also returns that header (selector, dataSelectorName when known, and data length only, not calldata). It is not relayed or retried. " +
       "Message rows are deduped by AMB bridge address; sharedAmbWith lists mediator roles that share that bridge. " +
-      "Optional messageId also reports maxGasPerTx and gasLimitWithinMax as a pure comparison. " +
+      "Optional messageId also reports maxGasPerTx, gasLimitWithinMax as a pure comparison, and alreadyProcessed from isAlreadyProcessed on the collected signature count. Signature bytes are not returned. " +
       "When gasLimitManager is set, gasLimitManagerState reports the public default and per-selector ceilings. A zero mapping means unset, not a zero-gas transaction. " +
+      "defaultLimits are the public address(0) limit slots, not a token's limits. wplsContract is the wrapped PLS pointer on a PLS mediator and is not an e* token. feeManagerRewards is rewardAddressList when that view exists. tokenFactoryImage is the factory template, not a bridged token. " +
       "Does not relay, sign, or send a bridge transaction. Research only. PulseChain mediators use the PulseChain RPC. " +
       "Ethereum mediator live fields need ETHEREUM_RPC_URLS or ETHEREUM_RPC_URL; otherwise those fields say Ethereum RPC is not configured.",
     category: "chain",
@@ -693,6 +694,7 @@ export function registerChainTools(
       "The Ethereum mediator bridgedTokenAddress is not the PulseChain e* token and is not used as the counterpart. " +
       "It also returns forwarding (the token-wide public rule), interest (implementation and cash threshold only), and gasCeilings. " +
       "Those views do not invest, withdraw, relay, or send. " +
+      "bridgedContract reads bridgeContract, version, interface version, and mintingFinished on the bridged token. bridgeContract does not replace the resolved address. " +
       "Does not relay or sign. Research only. Works with PulseChain RPC alone.",
     category: "chain",
     inputSchema: {

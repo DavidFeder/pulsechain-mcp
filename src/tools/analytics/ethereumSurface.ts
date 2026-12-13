@@ -745,9 +745,14 @@ export async function ethHolderLeagues(
       Number.isFinite(raw) && decimals >= 0 && decimals < 36 ? raw / 10 ** decimals : raw;
     const balanceUsd =
       priceUsd !== null && Number.isFinite(balance) ? balance * priceUsd : null;
+    const holderName = h.address.name;
     return {
       address: h.address.hash,
       is_contract: Boolean(h.address.is_contract),
+      name:
+        typeof holderName === "string" && holderName.trim() !== "" ? holderName : null,
+      is_verified:
+        typeof h.address.is_verified === "boolean" ? h.address.is_verified : null,
       balance_raw: h.value,
       balance,
       balance_usd: balanceUsd,
@@ -807,13 +812,14 @@ type EthereumDexPair = {
   dexId?: string;
   url?: string;
   pairAddress?: string;
+  labels?: string[];
   baseToken?: { address: string; name?: string; symbol?: string };
   quoteToken?: { address: string; name?: string; symbol?: string };
   priceNative?: string;
   priceUsd?: string | null;
   priceChange?: Record<string, number> | null;
   volume?: Record<string, number>;
-  liquidity?: { usd?: number | null } | null;
+  liquidity?: { usd?: number | null; base?: number; quote?: number } | null;
   fdv?: number | null;
   marketCap?: number | null;
   pairCreatedAt?: number | null;
@@ -850,17 +856,49 @@ function finiteCount(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** Public DexScreener h24 buy/sell counts. A missing side stays null and is not scored as zero. */
-function txnsH24(pair: EthereumDexPair | undefined): {
-  buys: number | null;
-  sells: number | null;
-} | null {
-  const window = pair?.txns?.h24;
+/** Public DexScreener buy/sell counts. A missing side stays null and is not scored as zero. */
+function txnWindow(
+  pair: EthereumDexPair | undefined,
+  key: "m5" | "h24",
+): { buys: number | null; sells: number | null } | null {
+  const window = pair?.txns?.[key];
   if (!window) return null;
   const buys = finiteCount(window.buys);
   const sells = finiteCount(window.sells);
   if (buys === null && sells === null) return null;
   return { buys, sells };
+}
+
+function finitePriceChange(
+  pair: EthereumDexPair | undefined,
+  key: "m5" | "h1" | "h6",
+): number | null {
+  const value = pair?.priceChange?.[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function finiteVolume(
+  pair: EthereumDexPair | undefined,
+  key: "m5",
+): number | null {
+  const value = pair?.volume?.[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function pairLabels(pair: EthereumDexPair | undefined): string[] | null {
+  if (!Array.isArray(pair?.labels)) return null;
+  const labels = pair.labels.filter(
+    (label) => typeof label === "string" && label.trim() !== "",
+  );
+  return labels.length > 0 ? labels : null;
+}
+
+function liquiditySide(
+  pair: EthereumDexPair | undefined,
+  side: "base" | "quote",
+): number | null {
+  const value = pair?.liquidity?.[side];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 async function ethereumDexPairs(config: AppConfig, address: Address) {
@@ -909,9 +947,13 @@ export async function ethTokenPrice(config: AppConfig, address: Address) {
         : null,
     price_change_24h: best?.priceChange?.h24 ?? null,
     volume_24h: best?.volume?.h24 ?? null,
+    volume_usd_m5: finiteVolume(best, "m5"),
     volume_window: best ? "trailing_24h" : null,
     price_change_window: best ? "trailing_24h" : null,
     liquidity_usd: best ? (best.liquidity?.usd ?? null) : null,
+    liquidity_base: liquiditySide(best, "base"),
+    liquidity_quote: liquiditySide(best, "quote"),
+    labels: pairLabels(best),
     market_cap: best?.marketCap ?? null,
     fdv: typeof best?.fdv === "number" && Number.isFinite(best.fdv) ? best.fdv : null,
     price_native:
@@ -924,7 +966,8 @@ export async function ethTokenPrice(config: AppConfig, address: Address) {
           symbol: best.quoteToken.symbol ?? null,
         }
       : null,
-    txns_h24: txnsH24(best),
+    txns_m5: txnWindow(best, "m5"),
+    txns_h24: txnWindow(best, "h24"),
     pair_address: best?.pairAddress ?? null,
     dex: best?.dexId ?? null,
     pair_count: pairs.length,
@@ -936,7 +979,7 @@ export async function ethTokenPrice(config: AppConfig, address: Address) {
     note:
       priceUsd === null
         ? "No public DexScreener Ethereum pair lists this address as the base token, so no USD price was invented. Omit chain for the PulseChain subgraph price."
-        : "USD price is the deepest public DexScreener Ethereum pair. fdv, price_native, and quote_token are that pair's published figures. A missing figure stays null. It is not PulseX derivedUSD and there is no PLS price. Omit chain for the PulseChain call.",
+        : "USD price is the deepest public DexScreener Ethereum pair. fdv, price_native, quote_token, volume_usd_m5, txns_m5, labels, and base and quote liquidity are that pair's published figures. A missing figure stays null. It is not PulseX derivedUSD and there is no PLS price. Omit chain for the PulseChain call.",
   };
 }
 
@@ -979,12 +1022,20 @@ export async function ethTokenLiquidity(
       token1_address: pair.quoteToken?.address ?? null,
       token1_symbol: pair.quoteToken?.symbol ?? null,
       liquidity_usd: pair.liquidity?.usd ?? null,
+      liquidity_base: liquiditySide(pair, "base"),
+      liquidity_quote: liquiditySide(pair, "quote"),
+      labels: pairLabels(pair),
       volume_usd_h24: pair.volume?.h24 ?? null,
+      volume_usd_m5: finiteVolume(pair, "m5"),
       price_usd: priceUsd,
+      price_change_m5: finitePriceChange(pair, "m5"),
+      price_change_h1: finitePriceChange(pair, "h1"),
+      price_change_h6: finitePriceChange(pair, "h6"),
       price_change_h24: typeof change === "number" && Number.isFinite(change) ? change : null,
       pair_created_at: createdMs,
       age_days: ageDays,
-      txns_h24: txnsH24(pair),
+      txns_m5: txnWindow(pair, "m5"),
+      txns_h24: txnWindow(pair, "h24"),
     };
   });
   const known = rows.filter(
@@ -1005,7 +1056,7 @@ export async function ethTokenLiquidity(
     note:
       rows.length === 0
         ? "No public DexScreener Ethereum pairs were found. Liquidity was not scored as zero. Omit chain for PulseX reserves."
-        : "USD liquidity is the public DexScreener pair quote, not PulseX reserveUSD. Pairs are ordered by published USD liquidity. price_usd is set only when this token is the base token. A missing figure stays null. Omit chain for the PulseChain call.",
+        : "USD liquidity is the public DexScreener pair quote, not PulseX reserveUSD. Pairs are ordered by published USD liquidity. price_usd is set only when this token is the base token. m5 windows, shorter price changes, labels, and base and quote liquidity stay null when unpublished. A missing figure stays null. Omit chain for the PulseChain call.",
   };
 }
 
