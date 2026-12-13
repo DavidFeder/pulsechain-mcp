@@ -30,6 +30,7 @@ import {
   killSwitch,
   mergeSpendIntoWalletRecord,
   proposeAgentTx,
+  revokeAgentWallet,
   setAgentPolicy,
   setTestBroadcast,
   settleInterruptedBroadcast,
@@ -584,8 +585,160 @@ describe("v0.1.5 kill/policy lock + execute durability", () => {
       /kill|disabled|signing/i,
     );
     const p = loadProposal(cfg.agentWalletDir, proposal.id);
-    expect(p.status).toBe("pending");
+    expect(p.status).toBe("rejected");
     expect(p.txHash).toBeUndefined();
+    expect(p.policyCheck.reasons.join(" ")).toMatch(/kill_switch|out-of-band/i);
+  });
+
+  it("kill_switch rejects pending proposals and leaves other states alone", async () => {
+    const cfg = testConfig();
+    mockRpcEoa();
+    const hash = ("0x" + "cd".repeat(32)) as `0x${string}`;
+
+    const w = await createAgentWallet(cfg);
+    const other = await createAgentWallet(cfg);
+    const pending = await proposeAgentTx(cfg, {
+      walletId: w.id,
+      to: "0x0000000000000000000000000000000000000001",
+      valuePls: 1,
+      data: "0x",
+    });
+    const broadcasting = await proposeAgentTx(cfg, {
+      walletId: w.id,
+      to: "0x0000000000000000000000000000000000000002",
+      valuePls: 1,
+      data: "0x",
+    });
+    const inFlight = await proposeAgentTx(cfg, {
+      walletId: w.id,
+      to: "0x0000000000000000000000000000000000000003",
+      valuePls: 1,
+      data: "0x",
+    });
+    const otherPending = await proposeAgentTx(cfg, {
+      walletId: other.id,
+      to: "0x0000000000000000000000000000000000000004",
+      valuePls: 1,
+      data: "0x",
+    });
+
+    const b = loadProposal(cfg.agentWalletDir, broadcasting.id);
+    b.status = "broadcasting";
+    b.txHash = hash;
+    saveProposal(cfg.agentWalletDir, b);
+
+    const inflightStored = loadProposal(cfg.agentWalletDir, inFlight.id);
+    inflightStored.txHash = hash;
+    saveProposal(cfg.agentWalletDir, inflightStored);
+
+    await killSwitch(cfg, w.id);
+    // Idempotent re-kill still sweeps and does not revive rejected proposals.
+    await killSwitch(cfg, w.id);
+
+    const rejected = loadProposal(cfg.agentWalletDir, pending.id);
+    expect(rejected.status).toBe("rejected");
+    expect(rejected.policyCheck.allowed).toBe(false);
+
+    expect(loadProposal(cfg.agentWalletDir, broadcasting.id).status).toBe(
+      "broadcasting",
+    );
+    expect(loadProposal(cfg.agentWalletDir, broadcasting.id).txHash).toBe(hash);
+    expect(loadProposal(cfg.agentWalletDir, inFlight.id).status).toBe("pending");
+    expect(loadProposal(cfg.agentWalletDir, inFlight.id).txHash).toBe(hash);
+    expect(loadProposal(cfg.agentWalletDir, otherPending.id).status).toBe(
+      "pending",
+    );
+
+    const killed = loadWalletRecord(cfg.agentWalletDir, w.id);
+    expect(killed.policy).toEqual({ enabled: false, killed: true });
+    expect(loadWalletRecord(cfg.agentWalletDir, other.id).policy.killed).toBe(
+      false,
+    );
+  });
+
+  it("revoke rejects pending proposals the same way as kill_switch", async () => {
+    const cfg = testConfig();
+    mockRpcEoa();
+    const w = await createAgentWallet(cfg);
+    const proposal = await proposeAgentTx(cfg, {
+      walletId: w.id,
+      to: "0x0000000000000000000000000000000000000001",
+      valuePls: 1,
+      data: "0x",
+    });
+    await revokeAgentWallet(cfg, w.id);
+    expect(loadProposal(cfg.agentWalletDir, proposal.id).status).toBe(
+      "rejected",
+    );
+    expect(loadWalletRecord(cfg.agentWalletDir, w.id).policy).toEqual({
+      enabled: false,
+      killed: true,
+    });
+  });
+
+  it("rejected-by-kill proposals stay rejected after an out-of-band clear", async () => {
+    const cfg = testConfig();
+    mockRpcEoa();
+    setTestBroadcast(async () => ("0x" + "ef".repeat(32)) as `0x${string}`);
+
+    const w = await createAgentWallet(cfg);
+    const proposal = await proposeAgentTx(cfg, {
+      walletId: w.id,
+      to: "0x0000000000000000000000000000000000000001",
+      valuePls: 1,
+      data: "0x",
+    });
+    await killSwitch(cfg, w.id);
+
+    const rec = loadWalletRecord(cfg.agentWalletDir, w.id);
+    rec.policy = { enabled: true, killed: false };
+    saveWalletRecord(cfg.agentWalletDir, rec);
+
+    await expect(executeAgentTx(cfg, proposal.id, true)).rejects.toThrow(
+      /rejected|kill_switch|will not become executable/i,
+    );
+    expect(loadProposal(cfg.agentWalletDir, proposal.id).status).toBe(
+      "rejected",
+    );
+
+    const fresh = await proposeAgentTx(cfg, {
+      walletId: w.id,
+      to: "0x0000000000000000000000000000000000000001",
+      valuePls: 1,
+      data: "0x",
+    });
+    expect(fresh.status).toBe("pending");
+    const sent = await executeAgentTx(cfg, fresh.id, true);
+    expect(sent.txHash).toMatch(/^0x[a-fA-F0-9]{64}$/);
+  });
+
+  it("execute refuses a still-pending proposal when the wallet is killed", async () => {
+    const cfg = testConfig();
+    mockRpcEoa();
+    setTestBroadcast(async () => {
+      throw new Error("broadcast must not run");
+    });
+
+    const w = await createAgentWallet(cfg);
+    const proposal = await proposeAgentTx(cfg, {
+      walletId: w.id,
+      to: "0x0000000000000000000000000000000000000001",
+      valuePls: 1,
+      data: "0x",
+    });
+    const rec = loadWalletRecord(cfg.agentWalletDir, w.id);
+    rec.policy = { enabled: false, killed: true };
+    saveWalletRecord(cfg.agentWalletDir, rec);
+    expect(loadProposal(cfg.agentWalletDir, proposal.id).status).toBe(
+      "pending",
+    );
+
+    await expect(executeAgentTx(cfg, proposal.id, true)).rejects.toThrow(
+      /kill|disabled|signing/i,
+    );
+    const after = loadProposal(cfg.agentWalletDir, proposal.id);
+    expect(after.status).toBe("pending");
+    expect(after.txHash).toBeUndefined();
   });
 });
 

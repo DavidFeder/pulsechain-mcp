@@ -35,7 +35,9 @@ Do not use `console.log` / print-then-paste key generation with agents. Lose the
 
 ## Kill switch
 
-If something looks wrong: call **`kill_switch`** / `revoke`. Signing stops until you recover with `set_agent_policy` (`killed=false` and `enabled=true` together).
+If something looks wrong: call **`kill_switch`** / `revoke`. That sets `enabled=false` and `killed=true`, and rejects this wallet's pending proposals so they cannot be signed later.
+
+The agent **cannot** clear a kill. `set_agent_policy` refuses `killed=false`. Clear only **out-of-band**: stop the process and edit that wallet's JSON (`policy.killed` false and `policy.enabled` true), then start again. Rejected proposals stay rejected. Execute still re-checks the live kill flag, so a killed wallet cannot sign even if a proposal is still pending.
 
 ## Multiproc (one line)
 

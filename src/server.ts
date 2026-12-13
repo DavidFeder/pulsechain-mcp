@@ -28,7 +28,7 @@ export function mcpServerInstructions(agentWalletEnabled: boolean): string {
     "PulseChain MCP: public analytics, chain reads, and operator-trust agent wallets " +
     "(funding authorizes spend; no spend caps). " +
     `Protocol mode ${PROTOCOL_MODE}. Wallet writes require AGENT_WALLET_ENABLED. ` +
-    `Use kill_switch to stop signing.`
+    `Use kill_switch to stop signing. The agent cannot clear a kill.`
   );
 }
 

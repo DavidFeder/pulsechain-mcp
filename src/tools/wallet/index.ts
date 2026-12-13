@@ -4,7 +4,7 @@
  * - Private keys are AES-256-GCM encrypted at rest and NEVER returned.
  * - Write/signing tools require AGENT_WALLET_ENABLED=true.
  * - Funding the agent is authorization. No spend caps or allowlists.
- * - kill_switch / enabled=false stop signing.
+ * - kill_switch / enabled=false stop signing. kill_switch is sticky: the agent cannot clear killed.
  * - Transactions are simulated (estimateGas / eth_call) before broadcast.
  */
 
@@ -306,7 +306,11 @@ export function registerWalletTools(
   registerWalletTool(server, config, {
     name: "set_agent_policy",
     description: withWalletSecurity(
-      "Update enabled/killed only. To clear kill switch: set killed=false AND enabled=true together.",
+      "Update enabled, or set killed=true. Cannot set killed=false. " +
+        "A kill is sticky against the agent and can only be cleared out-of-band " +
+        "(edit the wallet JSON outside this process: killed=false and enabled=true). " +
+        "Omit killed to change enabled only. kill_switch/revoke is the emergency stop " +
+        "that also rejects pending proposals.",
     ),
     category: "wallet",
     write: true,
@@ -319,7 +323,9 @@ export function registerWalletTools(
       killed: z
         .boolean()
         .optional()
-        .describe("Hard kill flag; clear only with enabled=true"),
+        .describe(
+          "Hard kill flag. true marks the wallet killed. false is refused — the agent cannot clear a kill. Omit to leave killed unchanged.",
+        ),
     },
     handler: async (args, cfg) => {
       const walletId = args.walletId as string;
@@ -553,8 +559,11 @@ export function registerWalletTools(
   registerWalletTool(server, config, {
     name: "kill_switch",
     description: withWalletSecurity(
-      "EMERGENCY: Immediately disable wallet signing (enabled=false, killed=true). " +
-        "Idempotent if already killed. To resume: set_agent_policy with killed=false AND enabled=true.",
+      "EMERGENCY: Immediately disable wallet signing (enabled=false, killed=true) and " +
+        "reject this wallet's pending proposals so they cannot be executed after a later clear. " +
+        "Idempotent if already killed. The agent cannot clear this. " +
+        "An operator resumes only out-of-band by editing the wallet JSON outside this process " +
+        "(killed=false and enabled=true). No MCP tool can clear a kill.",
     ),
     category: "wallet",
     write: true,
@@ -566,7 +575,10 @@ export function registerWalletTools(
       return ok(
         neverReturnPrivateKey({
           ...info,
-          message: "Kill switch active — all signing disabled for this wallet",
+          message:
+            "Kill switch active — signing disabled for this wallet. " +
+            "Pending proposals were rejected and will not become executable after a later clear. " +
+            "No MCP tool can clear this kill.",
         }),
       );
     },
@@ -576,7 +588,8 @@ export function registerWalletTools(
     name: "revoke",
     description: withWalletSecurity(
       "Revoke agent wallet signing immediately (same as kill_switch). " +
-        "Sets enabled=false and killed=true.",
+        "Sets enabled=false and killed=true and rejects this wallet's pending proposals. " +
+        "The agent cannot clear it. Clear only out-of-band (wallet JSON outside this process).",
     ),
     category: "wallet",
     write: true,
@@ -588,7 +601,9 @@ export function registerWalletTools(
       return ok(
         neverReturnPrivateKey({
           ...info,
-          message: "Wallet revoked — signing disabled",
+          message:
+            "Wallet revoked — signing disabled. Pending proposals were rejected. " +
+            "No MCP tool can clear this kill.",
         }),
       );
     },

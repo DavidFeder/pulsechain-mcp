@@ -201,7 +201,7 @@ Defenses:
 |------|----------|
 | `AGENT_WALLET_ENABLED` | Global off switch |
 | Per-wallet `enabled` | Soft disable of signing |
-| Per-wallet `killed` | Hard kill; clear only via `set_agent_policy` with `killed=false` **and** `enabled=true` |
+| Per-wallet `killed` | Sticky emergency stop. `kill_switch` / `revoke` set `killed=true` and `enabled=false` and reject that wallet's pending proposals. `set_agent_policy` refuses `killed=false`. Clear only out-of-band (edit the wallet JSON outside the process). Rejected proposals stay rejected. Execute re-checks the live kill flag |
 | Invalid `to` / unparseable value | Technical input error |
 
 Write tool descriptions include a standard `WRITE_TOOL_WARNING` (see `src/utils/safety.ts` and `src/tools/wallet/index.ts`). Wallet writes run when wallets are on — no `confirm=true` or MRTR gate.
@@ -273,7 +273,7 @@ Source: `src/wallet/policy.ts`.
 
 | Control | Effect |
 |---------|--------|
-| `killed=true` | Kill switch — signing disabled until cleared |
+| `killed=true` | Kill switch — signing disabled. The agent cannot clear it. Pending proposals rejected by `kill_switch` / `revoke` stay non-executable after an out-of-band clear |
 | `enabled=false` | Soft disable — signing disabled |
 | Invalid `to` / unparseable value | Technical input error |
 
@@ -438,6 +438,7 @@ Keep these in mind when enabling wallets. None of these are “silent bugs” �
 |-------|---------------------------|
 | **Shared `AGENT_WALLET_DIR` is not multi-writer-safe** | Two MCP processes on one dir can double-broadcast or last-write-wins policy/kill. Locks are **process-local only**. Use **one process → one unique dir**. Wallets-on default is **strict** (unset/empty). Explicit `false`/`0` is **warn-only** (risk is loud, **writes still allowed** — easy to miss). Strict still **not** a distributed lock and still **not** multi-writer-safe if you keep sharing the dir. Status: `operatorAtAGlance`, `walletDirOwnership`, `security.multiprocModeMeanings`. |
 | **Funding authorizes spend** | There are no spend caps, allowlists, confirm gates, or token-notional send blocks. Fund only what you accept the agent may spend; use kill_switch if needed. |
+| **Kill is sticky against the agent** | `kill_switch` / `revoke` set `killed=true`, `enabled=false`, and reject that wallet's pending proposals. `set_agent_policy` cannot set `killed=false`. Clear only by editing the wallet JSON outside the process. Rejected proposals stay rejected. |
 | **Pre-barrier crash window** | After RPC accept, before `broadcasting`+`txHash` barrier, a crash can leave the proposal `pending`. Do **not** blindly re-execute — check the explorer. Not eliminable without chain/nonce recovery product work. |
 | **Post-barrier incomplete settlement** | Proposal is non-retryable (`broadcasting`+`txHash`); use **`settle_interrupted_broadcast`** (never re-sends). Spend may undercount until settled. |
 | **Token notional is advisory only** | Priority ERC-20 + WPLS + univ2/PulseX swaps/liquidity + one-level multicall for review visibility; not full EVM simulation and not a hard deny path. |
@@ -487,7 +488,7 @@ If the env is set, `loadConfig` still requires ≥32 bytes UTF-8 so a typo is no
 5. Fund agent EOAs with **value + PulseChain gas headroom** (**after** create + address verify) — transfers often cost tens of PLS gas; swaps ~250+.
 6. Use a **unique `AGENT_WALLET_DIR` per MCP process** — wallets-on default is `AGENT_WALLET_MULTIPROC_STRICT=true` (explicit `false`/`0` stays warn-only); unique dirs remain required (still not a distributed lock).
 7. Prefer **`inspect_tx_intent` → `propose_agent_tx` → read `reviewSummary` / `safetyHints` (value vs gas) → `execute_agent_tx`**.
-8. On incident: `kill_switch` immediately.
+8. On incident: `kill_switch` immediately. The agent cannot clear it. To resume, stop the process and edit that wallet's JSON (`policy.killed` false and `policy.enabled` true). Proposals rejected by the kill stay rejected.
 9. Never paste private keys or master keys into the LLM.
 10. `AGENT_WALLET_MRTR_SECRET` is unused for wallet writes; HTTP + wallets does not require it. If set, it must be ≥32 bytes UTF-8.
 

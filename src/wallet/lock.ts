@@ -1,8 +1,9 @@
 /**
  * Per-wallet async mutex for wallet-record mutations and sign/broadcast paths.
  *
- * Serializes concurrent execute_agent_tx / transfer_pls / kill_switch /
- * set_agent_policy / get_agent_wallet_info day-roll saves for the same walletId
+ * Serializes concurrent execute_agent_tx / transfer_pls / kill_switch
+ * (including rejection of that wallet's pending proposals) /
+ * set_agent_policy / propose save / get_agent_wallet_info day-roll saves for the same walletId
  * within a single Node process so two overlapping calls cannot both pass the
  * same daily-cap snapshot, double-execute the same proposal, or last-write-wins
  * a stale full record over a kill or tightened policy.

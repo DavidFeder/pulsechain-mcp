@@ -36,7 +36,11 @@ export interface AgentWalletPolicy {
    * Kill switch sets enabled=false and killed=true.
    */
   enabled: boolean;
-  /** Hard kill — signing blocked until set_agent_policy re-enables and clears killed. */
+  /**
+   * Hard kill. kill_switch / revoke set this with enabled=false.
+   * Sticky against the agent: set_agent_policy refuses killed=false.
+   * An operator clears it only out-of-band (wallet JSON outside this process).
+   */
   killed: boolean;
 }
 
