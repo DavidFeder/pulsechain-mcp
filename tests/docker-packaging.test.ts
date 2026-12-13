@@ -87,7 +87,7 @@ describe("Docker packaging (v0.1.20 shipped artifacts)", () => {
     const operator = read("docs/OPERATOR.md");
     expect(readme).toMatch(/docs\/BOOTSTRAP\.md/);
     expect(readme).toMatch(/on by default|Encrypted agent wallets/i);
-    expect(readme).toMatch(/img\.shields\.io\/npm\/v\/pulsechain-mcp/);
+    expect(readme).not.toMatch(/img\.shields\.io\/npm\/v\/pulsechain-mcp/);
     expect(readme).not.toMatch(new RegExp(`Version \`${SERVER_VERSION.replace(/\./g, "\\.")}\``));
     expect(boot).toMatch(/OPERATOR\.md/);
     expect(agent).toMatch(/AGENT_WALLET_ENABLED=false|research-only/i);

@@ -1,38 +1,59 @@
 # pulsechain-mcp
 
-[![npm version](https://img.shields.io/npm/v/pulsechain-mcp)](https://www.npmjs.com/package/pulsechain-mcp)
+MCP server for AI agents on PulseChain.
 
-An MCP server that lets AI agents work with **PulseChain** and encrypted agent wallets.
+It provides chain reads, market data, and swap quotes. Encrypted agent wallets are optional. The server starts research-only (`AGENT_WALLET_ENABLED=false`) until you opt in. Optional Ethereum mainnet and OmniBridge tools are reads: they do not sign, relay, or move funds.
 
-You can give your AI agent its own PLS and other tokens in a local wallet it controls.
-
-Sending PLS and swaps on PulseX/Piteas have been successful.
+Agents: start at [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md). Stay research-only unless the user asks to sign.
 
 ## Features
 
-- PulseChain data and market research
-- Smart contract reviews and creation
-- Swap quotes/prices and executions
-- Encrypted agent wallets — send PLS and other tokens to a wallet your agent can control
+- PulseChain chain reads, market data, and token heuristics
+- Swap quotes, plus swap execution when wallets are enabled
+- Contract reads, ABI lookup, and unsigned transaction preparation (`read_contract`, `blockscout_contract_abi`, `prepare_transaction`)
+- Encrypted agent wallets for PLS and token transfers
 - Optional Ethereum mainnet research reads (no signing)
 - Optional OmniBridge research reads (`omnibridge_info`, `bridged_token_lookup`; no relay or signing)
 
+Token and safety tools are directional. They are not an audit and not financial advice.
+
 ## Security
 
-- AI Agent starts with zero PLS and is in "Research Only Mode" until you fund it's wallet. Sending PLS to your agent is optional, if you do be smart and start small.
-- Kill switch command can disable the wallet
-- Encrypted keys at rest (AES-256-GCM)
-- Unique wallet directory per process
-- Don't give your agent more coins than you are willing to lose, agents make mistakes just like humans
+Research-only is the default. Signing requires `AGENT_WALLET_ENABLED=true` and a master key. Do not put `AGENT_WALLET_MASTER_KEY` in host config. From a source checkout, use `scripts/start-wallet-mcp.mjs` and a gitignored `.env.wallet`. Never print or paste the master key.
+
+When wallets are enabled:
+
+- Funding the agent authorizes spend. There are no spend caps, allowlists, or confirm gates.
+- Fund only what you accept the agent may spend, including gas. PulseChain gas often costs tens to hundreds of PLS.
+- Private keys stay AES-256-GCM encrypted at rest. Tools never return them. Lose the master key and the wallets are unrecoverable.
+- One process owns one `AGENT_WALLET_DIR` (default `./data/wallets`). Do not share that directory.
+- With wallets on, `AGENT_WALLET_MULTIPROC_STRICT` defaults to strict when unset. `false` or `0` is warn-only. Strict mode is not a distributed lock, and a shared directory is still not safe for two writers.
+- `kill_switch` and `revoke` are sticky. They set `enabled=false` and `killed=true`, and they reject that wallet's pending proposals. The agent cannot clear a kill. `set_agent_policy` refuses `killed=false`.
+- Clear a kill only out of band: stop the process, edit that wallet's JSON (`policy.killed` false and `policy.enabled` true), then start again. Proposals rejected by the kill stay rejected.
+
+Preferred order when you do sign: create the wallet, verify the address, fund value plus gas, then inspect, propose, review, and execute.
+
+Do not set `HTTP_TRANSPORT_PORT` for stdio hosts.
 
 ## Install
 
-Research-only until you set `AGENT_WALLET_ENABLED=true`. The published package is `npx -y pulsechain-mcp` (no clone). Node.js **24.22.1** (or **22.23.4** / **26.12.1**, or a newer build on those lines). Node.js 20 is end of life.
+Use Node.js **24.22.1**, or **22.23.4** / **26.12.1**, or a newer build on those lines. Node.js 20 is end of life and is not supported.
 
-### Claude Desktop
+Primary install, no clone:
 
-macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`  
-Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+```bash
+npx -y pulsechain-mcp
+```
+
+The npx package already contains `dist/` and does not run the git `prepare` build. If you are working from a git checkout, use [From source](#from-source).
+
+### Claude Desktop, Cursor, and other hosts
+
+Restart the host after saving. Research-only:
+
+- **Claude Desktop.** macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`. Windows: `%APPDATA%\Claude\claude_desktop_config.json`.
+- **Cursor.** Project `.cursor/mcp.json`, or Cursor Settings → MCP.
+- **Other MCP hosts.** Same `command`, `args`, and `env`.
 
 ```json
 {
@@ -44,72 +65,26 @@ Windows: `%APPDATA%\Claude\claude_desktop_config.json`
         "AGENT_WALLET_ENABLED": "false"
       }
     }
-  }
-}
-```
-
-Restart Claude Desktop after saving.
-
-### Cursor
-
-Project `.cursor/mcp.json`, or Cursor Settings → MCP:
-
-```json
-{
-  "mcpServers": {
-    "pulsechain-mcp": {
-      "command": "npx",
-      "args": ["-y", "pulsechain-mcp"],
-      "env": {
-        "AGENT_WALLET_ENABLED": "false"
-      }
-    }
-  }
-}
-```
-
-### Generic MCP client
-
-```json
-{
-  "command": "npx",
-  "args": ["-y", "pulsechain-mcp"],
-  "env": {
-    "AGENT_WALLET_ENABLED": "false"
   }
 }
 ```
 
 ### Environment
 
-Defaults are enough for mainnet research. Add only the variables you need to the `env` object above.
+Defaults are enough for PulseChain mainnet research. Set only what you need.
 
 | Variable | What it does |
 | --- | --- |
-| `PULSECHAIN_RPC_URLS` | Comma-separated RPC list. Unset uses the public mainnet endpoints. |
+| `PULSECHAIN_RPC_URLS` | Comma-separated RPC list. Unset uses the public mainnet endpoints, with `https://rpc.pulsechain.com` first. |
 | `PULSECHAIN_RPC_URL` | Legacy single RPC. Prepended when set. |
 | `PULSECHAIN_NETWORK` | `mainnet` (default) or `testnet`. |
 | `PULSECHAIN_EXPLORER_API` | BlockScout-compatible explorer API. Mainnet default `https://api.scan.pulsechain.com/api`. When `PULSECHAIN_NETWORK=testnet` and this is unset, the server uses `https://api.scan.v4.testnet.pulsechain.com/api`. |
 | `AGENT_WALLET_ENABLED` | `false` (default, research-only) or `true` to sign. |
-| `AGENT_WALLET_MASTER_KEY` | Required only when wallets are on. Do not put it in host config. From a source checkout, use `scripts/start-wallet-mcp.mjs` and a gitignored `.env.wallet`. |
+| `AGENT_WALLET_MASTER_KEY` | Required only when wallets are on. Keep it out of host config. |
 | `AGENT_WALLET_DIR` | Wallet files. Default `./data/wallets`. One process, one directory. |
+| `AGENT_WALLET_MULTIPROC_STRICT` | Wallets on: unset means strict. `false` or `0` is warn-only. |
 
-### Ethereum research (optional)
-
-Reads only. No signing, quotes, or wallet actions on Ethereum. Leave these unset and PulseChain stays the only chain the defaults touch. Pass `"chain": "ethereum"` on `get_balance`, `get_portfolio`, `get_wallet_balances`, `get_token_balance`, `get_token_allowance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction`, `get_transaction_history`, `get_token_transfers`, `get_gas_price`, `estimate_gas`, `blockscout_token_overview`, `blockscout_contract_abi`, `blockscout_address_activity`, `blockscout_event_logs`, `hex_global_state`, `hex_stakes_for_address`, `hex_stake_summary`, `get_bridge_stats`, `check_address_risk`, `get_deployer_reputation`, `get_funding_tree`, `get_holder_rank`, `get_token_safety`, `get_holder_leagues`, `get_token_price`, `get_token_liquidity`, `get_token_history`, `get_market_overview`, `get_top_tokens`, `get_top_pairs`, `get_honeypots`, `defillama_pulsechain_tvl`, `defillama_pulsechain_protocols`, `dexscreener_search`, `dexscreener_pair`, `dexscreener_token_pairs`, `dexscreener_tokens`, `dexscreener_boosts_latest`, `dexscreener_profiles_latest`, `get_scam_alerts`, `get_smart_money_feed`, `get_recent_swaps`, and `get_wallet_swaps`. `get_token_info` with `"crossChain": true` compares the same address without an RPC. Omit `chain` and the call stays on PulseChain.
-
-Example prompts: `get_balance` for `0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045` with `chain` `ethereum`. `get_portfolio` for that address with `chain` `ethereum`. `get_token_info` for `0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39` with `crossChain` true (pHEX vs eHEX). `omnibridge_info`. `bridged_token_lookup` for `0x02DcdD04e3F455D838cd1249292C58f3B79e3C3C`. `hex_stake_summary` with `chain` `ethereum`.
-
-`omnibridge_info` lists the official bridge.pulsechain.com mediators, curated bridged-versus-state-fork pairs, and public AMB views (confirmations, max gas, signatures, gas price, validator set, deployed block, owner, active message id), plus request gas limit, the fee-manager address, `feeManagerMode`, and its reward address. Optional `messageId` reports whether that id is stored, failed, or not stored, its `messageHash`, the `storedByteLength` of a stored payload, how many signatures are collected, and `messageCallStatus`. `bridged_token_lookup` returns both addresses, the label **bridged via OmniBridge**, identity notes (same-address state-fork copy vs e*, including the pHEX exception), decimal shift, remaining daily headroom, `executionMaxPerTx`, `maxAvailablePerTx`, a public `getFee` view for the Ethereum original (`homeToForeign` and `foreignToHome`), bridged `totalSupply`, and an optional `amount` view of `withinLimit`. They do not relay or sign, and they work with PulseChain RPC alone. Ethereum mediator live fields, including the locked balance, appear only when `ETHEREUM_RPC_URLS` or `ETHEREUM_RPC_URL` is set. `get_bridge_stats` with `chain` `ethereum` reads those curated balances, including `mediatorBalance`, and does not invent inflow or outflow. `omnibridge_info` also reports the bridge interface version, the AMB source and destination chain ids, mediator `owner()`, a `feeManager()` fallback, `gasLimitManager`, `tokenFactory`, AMB `bridgeMode`, and the AMB global decimal shift. Optional `messageId` also reports `numAffirmationsSigned`, `affirmationsSigned`, `messagesSigned`, `messageFixed`, and `transactionHash`. `messageSender` and `messageSourceChainId` are the in-flight AMB context, not a historical sender. `bridged_token_lookup` adds `registration`, including `nativeTokenAddress` (it does not replace the resolved address), `tokenRequestGasLimit`, and, when Ethereum RPC is configured, `ethereumMediatorLimits`. The home mediator bridged-token view does not replace the resolved address. The Ethereum mediator `bridgedTokenAddress` is not the PulseChain e* token. Day totals use the 2-arg view when the 1-arg view is absent. pHEX stays the preferred HEX exception. `get_top_tokens`, `get_top_pairs`, and `get_honeypots` with `chain` `ethereum` use public DexScreener pools that include Ethereum WETH. They are not every Ethereum market and not PulseX. A missing figure is omitted rather than scored as zero. `get_scam_alerts` with `chain` `ethereum` is the same kind of heuristic and omits LP-burn alerts without treating that omission as clean. `get_smart_money_feed` with `chain` `ethereum` lists WETH pools above `minUsd` and does not invent swaps. `get_recent_swaps` with `chain` `ethereum` returns pair activity and leaves `swaps` empty. `get_wallet_swaps` with `chain` `ethereum` keeps explorer transactions to known Uniswap, SushiSwap, 1inch, 0x, and Paraswap routers, including failed ones. Other venues are not treated as zero activity. `txns_h24` on Ethereum price and liquidity stays null when DexScreener omits it. `defillama_pulsechain_tvl` and `defillama_pulsechain_protocols` with `chain` `ethereum` read the exact DefiLlama name Ethereum. DexScreener tools accept `chain` `ethereum`. Omit `chain` and they stay on PulseChain. `ranking=top`, `feed=community_takeovers` or `feed=ads`, and `includeOrders=true` are optional. Omit them and the previous DexScreener payloads stay the same. A `chain` value that disagrees with `chainId` is rejected. `get_market_overview` with `chain` `ethereum` is DefiLlama TVL plus separate DEX volume, fees, options notional, aggregator volume, and USD stablecoin sections. Those sections are not PulseX, and PulseX `volume_24h` stays empty. `get_token_history` with `chain` `ethereum` is DefiLlama daily prices and does not invent OHLC. `hex_stake_summary` with `chain` `ethereum` reads original HEX, not bridged eHEX. Omit `chain` and those calls stay on PulseChain. `quotes` `major` on the Ethereum DexScreener rankings and activity tools also includes USDC, USDT, and DAI pools. Omit `quotes` and the WETH-only list stays. It is not a swap quote. `get_market_overview` with `chain` `ethereum` lists at most eight protocol rows with a finite 24h figure, and USD stablecoin leaders. Ethereum holder samples can include a supply share. A missing supply leaves that share empty. `blockscout_contract_abi` with `chain` `ethereum` adds EVM version, optimizer runs, and license when the explorer reports them. `omnibridge_info` labels a message `outcome` and, when the stored payload has the public AMB header, returns that header without the calldata. `bridged_token_lookup` adds public forwarding, interest, and gas-ceiling views. Those views do not invest, withdraw, or relay. pHEX stays the preferred HEX exception. `quotes` `extended` adds WBTC and stETH pools to the major set. Omit `quotes` and the WETH-only list stays. `get_token_safety` with `chain` `ethereum` uses public DexScreener liquidity and pair age when they are published. A missing figure is omitted rather than scored as zero. `get_market_overview` with `chain` `ethereum` also lists at most eight Ethereum yield pools with a finite TVL and APY. The full list is not copied. `defillama_pulsechain_tvl` with `chain` `ethereum` adds at most the last 8 historical points. A failed history read leaves that list empty and keeps the snapshot. An optional `messageId` also compares collected message and affirmation counts with `requiredSignatures`. A missing count stays null. Signature bytes are not returned. `bridged_token_lookup` also reads the bridged token balance of the home mediator and, when Ethereum RPC is configured, `mediatorBalance` on the Ethereum mediator plus day totals on `ethereumMediatorLimits`. Ranked Ethereum pairs and recent activity include h1 and h6 volume, the h24 price change, and pair age when DexScreener publishes them. A missing figure is omitted on rankings and stays null on activity. `get_token_price` adds `fdv`, `price_native`, and the quote token. `get_token_liquidity` orders pools by published USD liquidity. `get_token_info` adds `totalSupply` from RPC, or the explorer when RPC does not answer. `get_market_overview` adds a DefiLlama bridges section of at most eight protocol rows. A failed bridges read stays null. `omnibridge_info` reports `allowReentrantRequests` and the owner of the token factory, gas-limit manager, and forwarding-rules manager when those contracts are set. An optional `messageId` also names a known AMB `dataSelectorName`, dedupes rows by AMB bridge address with `sharedAmbWith`, and compares request gas to AMB `maxGasPerTx` as `gasLimitWithinMax`. `bridged_token_lookup` adds the no-arg mediator `requestGasLimit`, a raw mapping probe, and `balanceOf` the home mediator on the same-address state-fork token. That balance is not the bridged e* balance. `recentDays` samples at most eight mediator-day spent and executed counters and is not USD inflow or outflow. When `amount` is supplied, `calculatedFee` is the public `calculateFee` view for that amount. Ranked Ethereum pairs include published `market_cap` and `fdv` when present. `get_token_price` adds `price_change_m5` when published. Ethereum holder samples add `top1_share` and `top10_share`. `get_token_info` adds a soft explorer verification hint without returning SourceCode or ABI bodies.
-
-| Variable | What it does |
-| --- | --- |
-| `ETHEREUM_RPC_URLS` | Ordered Ethereum RPC list. Unset uses `https://ethereum-rpc.publicnode.com`, then `https://ethereum.publicnode.com`. |
-| `ETHEREUM_RPC_URL` | Legacy single RPC. Prepended when set. |
-| `ETHEREUM_EXPLORER_API` | Etherscan-compatible API. Default `https://eth.blockscout.com/api` (no key). |
-| `ETHEREUM_EXPLORER_API_KEY` | Secret. Only if that explorer host requires a key. |
-
-Do not set `HTTP_TRANSPORT_PORT` for stdio hosts. `npx` installs the published tarball (it already contains `dist/` and does not run the git `prepare` build).
+Ethereum variables are in [Ethereum environment](#ethereum-environment).
 
 ### From source
 
@@ -122,17 +97,153 @@ npm run build
 
 Point the host at `node` and the absolute path to `dist/index.js`, with `AGENT_WALLET_ENABLED=false`. Ask your AI agent to finish setup — [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md).
 
+## Ethereum research
+
+Optional reads. No signing, swap quotes, or wallet actions on Ethereum.
+
+Leave `ETHEREUM_*` unset and PulseChain RPC resolution stays unchanged. An explicit `"chain": "ethereum"` call then uses the public Ethereum defaults below. Omit `chain` and the call stays on PulseChain. A `chain` value that disagrees with `chainId` is rejected.
+
+`get_token_info` with `"crossChain": true` compares the same address without an Ethereum RPC.
+
+### Tools
+
+Pass `"chain": "ethereum"` on these tools.
+
+| Group | Tools |
+| --- | --- |
+| Balances and chain | `get_balance`, `get_portfolio`, `get_wallet_balances`, `get_token_balance`, `get_token_allowance`, `get_token_info`, `read_contract`, `get_block`, `get_transaction`, `get_transaction_history`, `get_token_transfers`, `get_gas_price`, `estimate_gas` |
+| Explorer | `blockscout_token_overview`, `blockscout_contract_abi`, `blockscout_address_activity`, `blockscout_event_logs` |
+| HEX | `hex_global_state`, `hex_stakes_for_address`, `hex_stake_summary` |
+| Market and safety | `get_token_price`, `get_token_liquidity`, `get_token_history`, `get_token_safety`, `get_market_overview`, `get_top_tokens`, `get_top_pairs`, `get_honeypots`, `get_holder_leagues`, `get_holder_rank`, `check_address_risk`, `get_deployer_reputation`, `get_funding_tree`, `get_bridge_stats`, `defillama_pulsechain_tvl`, `defillama_pulsechain_protocols` |
+| DexScreener | `dexscreener_search`, `dexscreener_pair`, `dexscreener_token_pairs`, `dexscreener_tokens`, `dexscreener_boosts_latest`, `dexscreener_profiles_latest` |
+| Activity | `get_scam_alerts`, `get_smart_money_feed`, `get_recent_swaps`, `get_wallet_swaps` |
+
+`omnibridge_info` and `bridged_token_lookup` do not take `chain`. See [OmniBridge](#omnibridge).
+
+### Market and safety notes
+
+DexScreener rankings and the DexScreener tools:
+
+- `get_top_tokens`, `get_top_pairs`, and `get_honeypots` use public DexScreener pools that include Ethereum WETH. That set is not every Ethereum market, and it is not PulseX.
+- A missing figure is omitted rather than scored as zero.
+- Omit `chain` and DexScreener tools stay on PulseChain.
+- `ranking=top`, `feed=community_takeovers`, `feed=ads`, and `includeOrders=true` are optional. Omit them and the previous DexScreener payloads stay the same.
+- `quotes=major` adds USDC, USDT, and DAI pools. `quotes=extended` adds WBTC and stETH to that set. Omit `quotes` and the WETH-only list stays. `quotes` here is a pool filter, not a swap quote.
+- Ranked pairs and recent activity include h1 and h6 volume, the h24 price change, and pair age when DexScreener publishes them. A missing figure is omitted on rankings and stays null on activity.
+- Ranked pairs include published `market_cap` and `fdv` when present.
+
+Prices, liquidity, and safety:
+
+- `txns_h24` on Ethereum price and liquidity stays null when DexScreener omits it.
+- `get_token_price` adds `fdv`, `price_native`, the quote token, and `price_change_m5` when published.
+- `get_token_liquidity` orders pools by published USD liquidity.
+- `get_token_safety` uses public DexScreener liquidity and pair age when they are published. A missing figure is omitted rather than scored as zero.
+
+DefiLlama and market overview:
+
+- `defillama_pulsechain_tvl` and `defillama_pulsechain_protocols` read the DefiLlama chain named Ethereum.
+- `defillama_pulsechain_tvl` adds at most the last 8 historical points. A failed history read leaves that list empty and keeps the snapshot.
+- `get_market_overview` is DefiLlama TVL plus separate DEX volume, fees, options notional, aggregator volume, and USD stablecoin sections. PulseX `volume_24h` stays empty.
+- Protocol rows are capped at eight rows that have a finite 24h figure, plus USD stablecoin leaders.
+- Yield pools are capped at eight rows with a finite TVL and APY. The full list is not copied.
+- The bridges section is at most eight protocol rows. A failed bridges read stays null.
+
+History, HEX, holders, and activity:
+
+- `get_token_history` is DefiLlama daily prices. It does not fill in OHLC.
+- `hex_stake_summary` reads original HEX, not bridged eHEX.
+- `get_token_info` adds `totalSupply` from RPC, or from the explorer when RPC does not answer. It may add a soft explorer verification hint. It does not return SourceCode or ABI bodies.
+- Holder samples can include a supply share. A missing supply leaves that share empty. Samples add `top1_share` and `top10_share`.
+- `blockscout_contract_abi` adds EVM version, optimizer runs, and license when the explorer reports them.
+- `get_scam_alerts` is a heuristic. It omits LP-burn alerts. That omission is not a clean bill of health.
+- `get_smart_money_feed` lists WETH pools above `minUsd`. It does not invent swaps.
+- `get_recent_swaps` returns pair activity and leaves `swaps` empty.
+- `get_wallet_swaps` keeps explorer transactions to known Uniswap, SushiSwap, 1inch, 0x, and Paraswap routers, including failed transactions. Other venues are left out. That is not zero activity.
+
+### OmniBridge
+
+`omnibridge_info` and `bridged_token_lookup` do not relay or sign. Both work with PulseChain RPC alone. Ethereum mediator live fields, including the locked balance, appear only when `ETHEREUM_RPC_URLS` or `ETHEREUM_RPC_URL` is set.
+
+`get_bridge_stats` with `"chain": "ethereum"` reads the curated balances, including `mediatorBalance`. It does not invent inflow or outflow.
+
+#### `omnibridge_info`
+
+Returns:
+
+- Official bridge.pulsechain.com mediators and curated bridged-versus-state-fork pairs
+- Public AMB views: confirmations, max gas, signatures, gas price, validator set, deployed block, owner, and active message id
+- Request gas limit, fee-manager address, `feeManagerMode`, and its reward address
+- Bridge interface version, AMB source and destination chain ids, mediator `owner()`, a `feeManager()` fallback, `gasLimitManager`, `tokenFactory`, AMB `bridgeMode`, and the AMB global decimal shift
+- `allowReentrantRequests`, plus the owner of the token factory, gas-limit manager, and forwarding-rules manager when those contracts are set
+
+Optional `messageId` adds:
+
+- Whether that id is stored, failed, or not stored
+- `messageHash`, `storedByteLength` of a stored payload, collected signature count, and `messageCallStatus`
+- `numAffirmationsSigned`, `affirmationsSigned`, `messagesSigned`, `messageFixed`, and `transactionHash`
+- An `outcome` label, and the public AMB header without the calldata when the stored payload has that header
+- A comparison of collected message and affirmation counts with `requiredSignatures`. A missing count stays null. Signature bytes are not returned
+- A known AMB `dataSelectorName` when one matches
+- Rows deduped by AMB bridge address, with `sharedAmbWith`
+- `gasLimitWithinMax`, comparing request gas to AMB `maxGasPerTx`
+
+`messageSender` and `messageSourceChainId` are the in-flight AMB context, not a historical sender.
+
+#### `bridged_token_lookup`
+
+Returns both addresses and the label **bridged via OmniBridge**.
+
+Also returns:
+
+- Identity notes for the same-address state-fork copy versus the e* token, including the pHEX exception. pHEX stays the preferred HEX exception
+- Decimal shift, remaining daily headroom, `executionMaxPerTx`, and `maxAvailablePerTx`
+- A public `getFee` view for the Ethereum original (`homeToForeign` and `foreignToHome`), bridged `totalSupply`, and an optional `amount` view of `withinLimit`
+- `registration`, including `nativeTokenAddress`. That field does not replace the resolved address
+- `tokenRequestGasLimit`, and `ethereumMediatorLimits` when Ethereum RPC is configured
+- Public forwarding, interest, and gas-ceiling views. Those views do not invest, withdraw, or relay
+- The bridged token balance of the home mediator
+- When Ethereum RPC is configured: `mediatorBalance` on the Ethereum mediator, and day totals on `ethereumMediatorLimits`
+- The no-arg mediator `requestGasLimit`, a raw mapping probe, and `balanceOf` the home mediator on the same-address state-fork token. That balance is not the bridged e* balance
+- `recentDays`: at most eight mediator-day spent and executed counters. This is not USD inflow or outflow
+- `calculatedFee` when `amount` is supplied: the public `calculateFee` view for that amount
+
+Address rules:
+
+- The home mediator bridged-token view does not replace the resolved address.
+- The Ethereum mediator `bridgedTokenAddress` is not the PulseChain e* token.
+- Day totals use the 2-arg view when the 1-arg view is absent.
+
+### Ethereum environment
+
+| Variable | What it does |
+| --- | --- |
+| `ETHEREUM_RPC_URLS` | Ordered Ethereum RPC list. Unset uses `https://ethereum-rpc.publicnode.com`, then `https://ethereum.publicnode.com`, and only for an Ethereum read. |
+| `ETHEREUM_RPC_URL` | Legacy single RPC. Prepended when set. |
+| `ETHEREUM_EXPLORER_API` | Etherscan-compatible API. Default `https://eth.blockscout.com/api` (no key). |
+| `ETHEREUM_EXPLORER_API_KEY` | Secret. Set it only if that explorer host requires a key. |
+
+### Examples
+
+- `get_balance` and `get_portfolio` for `0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045` with `chain` `ethereum`
+- `get_token_info` for `0x2b591e99afE9f32eAA6214f7B7629768c40Eeb39` with `crossChain` true (pHEX vs eHEX)
+- `omnibridge_info`
+- `bridged_token_lookup` for `0x02DcdD04e3F455D838cd1249292C58f3B79e3C3C`
+- `hex_stake_summary` with `chain` `ethereum`
+
 ## If you are an AI agent
 
-**Start here → [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md)**  
-(ordered checklist: install → **mode fork research-first** → secrets write-only if wallets → install-for-host → pre-reload doctor → user reload → post-reload smoke)
+**Start here → [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md)**
+
+Ordered checklist: install → mode fork, research-first → secrets write-only if wallets → install-for-host → pre-reload doctor → user reload → post-reload smoke.
 
 Default install intent is **research-only**. Promote to wallets-on only when the user asks to sign. Never print or paste master keys.
 
-## Questions for an agent
+## Example questions
+
 - pHEX: "Which of my pHEX stakes end in the next 30 days?" `hex_stake_summary` is a read-only estimate, not an endStake payout or financial advice. `chain` `ethereum` summarizes original HEX at the same address.
 - Buy and burn: "Is PulseX buy and burn running, and how much PLSX is in the dead address?" `pulsex_buy_and_burn` is a contract read, not financial advice.
-- Pump.tires: "Is this Pump.tires coin still on the curve, or has it graduated?" `pump_tires_coin` is read-only, meme, not financial advice.
+- Pump.tires: "Is this Pump.tires coin still on the curve, or has it graduated?" `pump_tires_coin` is read-only. It is a meme-coin status check, not financial advice.
+
 ## License
 
 MIT

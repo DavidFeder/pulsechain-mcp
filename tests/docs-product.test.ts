@@ -17,9 +17,9 @@ describe("human README front door (docs product)", () => {
   it("is short, ask-your-agent first, and points only to bootstrap for agents", () => {
     const readme = read("README.md");
     const lines = readme.split(/\r?\n/).length;
-    // Install samples (npx configs) live in the human README. Keep the deep
-    // operator catalog out; this cap is the guard.
-    expect(lines).toBeLessThan(160);
+    // Install samples and the Ethereum / OmniBridge notes live in the human
+    // README. Keep the deep operator catalog out; this cap is the guard.
+    expect(lines).toBeLessThan(280);
     expect(readme).toMatch(/## Features/i);
     expect(readme).toMatch(/## Setup \(humans\)|ask your AI agent/i);
     expect(readme).toMatch(/Ask your AI agent to finish setup|ask your AI agent to finish/i);
@@ -95,7 +95,7 @@ describe("human README front door (docs product)", () => {
     expect(server.packages[0]?.identifier).toBe("pulsechain-mcp");
     expect(pkg.homepage).toBe("https://www.validatorstore.com/mcp-wallet");
     expect(pkg.author).toBe("David Feder");
-    expect(read("README.md")).toMatch(/img\.shields\.io\/npm\/v\/pulsechain-mcp/);
+    expect(read("README.md")).not.toMatch(/img\.shields\.io\/npm\/v\/pulsechain-mcp/);
     expect(read("README.md")).not.toMatch(new RegExp(`Version \`${SERVER_VERSION.replace(/\./g, "\\.")}\``));
     expect(read("docs/OPERATOR.md")).not.toMatch(/pulsechain-mcp:1\.\d+\.\d+/);
     expect(read("docs/BOOTSTRAP.md")).toMatch(/npx -y pulsechain-mcp/);
