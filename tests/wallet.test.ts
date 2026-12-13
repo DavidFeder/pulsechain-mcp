@@ -499,6 +499,41 @@ describe("wallet store + create (no key leak)", () => {
     expect(reenabled.policy.enabled).toBe(true);
   });
 
+  it("set_agent_policy cannot clear killed", async () => {
+    const cfg = testConfig();
+    const info = await createAgentWallet(cfg);
+
+    await expect(
+      setAgentPolicy(cfg, info.id, { killed: false }),
+    ).rejects.toThrow(/cannot clear kill|killed=false is refused|out-of-band/i);
+    expect(loadWalletRecord(cfg.agentWalletDir, info.id).policy).toEqual({
+      enabled: true,
+      killed: false,
+    });
+
+    await killSwitch(cfg, info.id);
+    await expect(
+      setAgentPolicy(cfg, info.id, { killed: false, enabled: true }),
+    ).rejects.toThrow(/cannot clear kill|killed=false is refused|out-of-band/i);
+    expect(loadWalletRecord(cfg.agentWalletDir, info.id).policy).toEqual({
+      enabled: false,
+      killed: true,
+    });
+
+    const soft = await setAgentPolicy(cfg, info.id, { enabled: true });
+    expect(soft.policy).toEqual({ enabled: true, killed: true });
+    const stillKilled = evaluatePolicy({
+      policy: soft.policy,
+      dailySpend: soft.dailySpend,
+      to: "0x0000000000000000000000000000000000000001",
+      valuePls: 1,
+      data: "0x",
+      destinationIsContract: false,
+    });
+    expect(stillKilled.allowed).toBe(false);
+    expect(stillKilled.reasons.join(" ")).toMatch(/kill/i);
+  });
+
   it("execute_agent_tx without confirm still fails closed on missing proposal", async () => {
     const cfg = testConfig();
     await expect(executeAgentTx(cfg, "prop_" + "ab".repeat(12))).rejects.toThrow(

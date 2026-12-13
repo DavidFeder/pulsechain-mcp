@@ -205,8 +205,9 @@ Details: [AGGREGATORS.md](AGGREGATORS.md). Wallets: [SECURITY.md](SECURITY.md).
 When wallets are enabled and something looks wrong (wrong destination, runaway agent, compromise suspicion):
 
 1. Call **`kill_switch`** (or `revoke`).
-2. Expect wallet `enabled=false`, `killed=true` — further signing refused until operator recovers carefully (`set_agent_policy` with `killed=false` and `enabled=true`).
-3. Funding is the spend authorization. Kill switch is the emergency stop.
+2. Expect wallet `enabled=false`, `killed=true`. Pending proposals for that wallet are rejected and stay rejected if the kill is later cleared.
+3. The agent cannot undo this. `set_agent_policy` with `killed=false` is refused. An operator clears the kill only out-of-band: stop the process, edit the wallet JSON (`policy.killed` false and `policy.enabled` true), start again. There is no MCP tool that clears a kill.
+4. Funding is the spend authorization. Kill switch is the emergency stop. There are no spend caps, allowlists, or confirm gates.
 
 ---
 

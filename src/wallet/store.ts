@@ -252,6 +252,33 @@ export function loadProposal(dir: string, id: string): TxProposal {
   return parsed;
 }
 
+/**
+ * All readable proposal files. Skips corrupt or id-mismatched JSON.
+ * Used by kill_switch to reject this wallet's pending proposals.
+ */
+export function listProposals(dir: string): TxProposal[] {
+  ensureWalletDir(dir);
+  const propDir = join(dir, "proposals");
+  let files: string[];
+  try {
+    files = readdirSync(propDir).filter(
+      (f) => f.startsWith("prop_") && f.endsWith(".json"),
+    );
+  } catch {
+    return [];
+  }
+  const out: TxProposal[] = [];
+  for (const f of files) {
+    const id = f.replace(/\.json$/, "");
+    try {
+      out.push(loadProposal(dir, id));
+    } catch {
+      // skip corrupt / mismatched
+    }
+  }
+  return out;
+}
+
 /** Append-only audit log (JSON lines). Never includes private keys. */
 export function appendAudit(dir: string, entry: AuditEntry): void {
   ensureWalletDir(dir);

@@ -83,6 +83,14 @@ When `PULSECHAIN_NETWORK=testnet` and explorer/subgraph env vars are unset, the 
 
 ---
 
+## Agent wallet kill switch
+
+`kill_switch` and `revoke` set `policy.enabled=false` and `policy.killed=true` and reject that wallet's pending proposals (not-yet-broadcast). No MCP tool can set `killed=false`, including `set_agent_policy`.
+
+To resume signing: stop the MCP process, edit `<AGENT_WALLET_DIR>/aw_<id>.json`, set `policy.killed` to `false` and `policy.enabled` to `true`, then start the process again. Proposals rejected by the kill stay rejected. Execute still refuses while `killed` is true even if a proposal file is still `pending`. There is no spend cap, allowlist, or confirm gate. Once the wallet is enabled and not killed, funding still authorizes spend.
+
+---
+
 ## Client hosts (stdio)
 
 1. Patched Node as `command`. Prefer **24.22.1** (`node -v`). **22.23.4+** and **26.12.1+** are the other supported lines. See [SECURITY.md](SECURITY.md#nodejs-runtime-21-october-2026).  

@@ -170,7 +170,7 @@ export function evaluatePolicy(input: PolicyEvalInput): PolicyCheckResult {
 
   if (input.policy.killed) {
     reasons.push(
-      "Wallet kill switch is active (killed=true). Signing disabled until cleared via set_agent_policy (killed=false + enabled=true).",
+      "Wallet kill switch is active (killed=true). Signing disabled until an operator clears the kill out-of-band. set_agent_policy cannot set killed=false.",
     );
   }
   if (!input.policy.enabled) {
@@ -225,7 +225,10 @@ export function mergePolicy(
     killed: patch.killed !== undefined ? patch.killed : current.killed,
   };
 
-  // Clearing killed requires explicit enabled=true in same update
+  // Dual-flag guard for non-MCP callers of mergePolicy (operator code that
+  // writes policy outside the tool surface). Clearing killed still requires
+  // enabled=true in the same patch. MCP setAgentPolicy refuses killed=false
+  // before it calls this, so the agent cannot reach a successful clear.
   if (current.killed && patch.killed === false) {
     if (patch.enabled !== true) {
       throw new PolicyError(

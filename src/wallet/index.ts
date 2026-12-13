@@ -91,6 +91,7 @@ export {
   listWalletRecords,
   saveProposal,
   loadProposal,
+  listProposals,
   appendAudit,
   readAuditLog,
   atomicWriteJson,

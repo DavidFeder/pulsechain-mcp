@@ -52,6 +52,7 @@ import {
 } from "./owner.js";
 import {
   appendAudit,
+  listProposals,
   listWalletRecords,
   loadProposal,
   loadWalletRecord,
@@ -511,6 +512,25 @@ export async function setAgentPolicy(
   requireWritable(config);
   return withWalletLock(walletId, async () => {
     const record = loadWalletRecord(config.agentWalletDir, walletId);
+    // Hard block: MCP must not clear a kill. mergePolicy still requires
+    // enabled=true for any non-MCP caller that passes killed=false.
+    if (patch.killed === false) {
+      appendAudit(config.agentWalletDir, {
+        ts: new Date().toISOString(),
+        action: "set_policy",
+        walletId,
+        address: record.address,
+        ok: false,
+        detail:
+          "refused: set_agent_policy cannot set killed=false (clear is out-of-band)",
+      });
+      throw new PolicyError(
+        "Cannot clear kill via set_agent_policy (killed=false is refused). " +
+          "killed=true is sticky against the agent. Clear it only out-of-band: " +
+          "edit the wallet JSON outside this process (set killed=false and enabled=true). " +
+          "No MCP tool can clear a kill.",
+      );
+    }
     record.policy = mergePolicy(record.policy, patch);
     record.dailySpend = normalizeDailySpend(record.dailySpend);
     record.tokenDailySpend = normalizeTokenDailySpend(record.tokenDailySpend);
@@ -533,9 +553,41 @@ export async function setAgentPolicy(
 }
 
 /**
- * Immediate kill switch — disable signing.
- * Idempotent if already killed. Does not need master key (offline-safe).
+ * Reason persisted on proposals rejected by kill_switch / revoke.
+ * Status stays rejected after an out-of-band clear, so they cannot be signed later.
+ */
+const KILL_INVALIDATED_PROPOSAL_REASON =
+  "Rejected by kill_switch: pending proposal invalidated. It will not become executable if the kill is later cleared out-of-band.";
+
+/**
+ * Reject this wallet's not-yet-broadcast pending proposals.
+ * Skips any proposal that already has a txHash so settle_interrupted_broadcast
+ * still works, and skips every other status and every other wallet.
+ */
+function rejectPendingProposalsForKill(dir: string, walletId: string): number {
+  let rejected = 0;
+  for (const proposal of listProposals(dir)) {
+    if (proposal.walletId !== walletId) continue;
+    if (proposal.status !== "pending") continue;
+    if (proposal.txHash) continue;
+    proposal.status = "rejected";
+    proposal.policyCheck = {
+      ...proposal.policyCheck,
+      allowed: false,
+      reasons: [KILL_INVALIDATED_PROPOSAL_REASON],
+    };
+    saveProposal(dir, proposal);
+    rejected += 1;
+  }
+  return rejected;
+}
+
+/**
+ * Immediate kill switch — disable signing and reject pending proposals.
+ * Idempotent if already killed (re-asserts flags and sweeps any still-pending
+ * proposals). Does not need master key (offline-safe).
  * Serialized under withWalletLock so concurrent execute cannot overwrite kill.
+ * The agent cannot clear this; only an out-of-band wallet JSON edit can.
  */
 export async function killSwitch(
   config: AppConfig,
@@ -549,7 +601,14 @@ export async function killSwitch(
       enabled: false,
       killed: true,
     };
+    // Persist the kill before rejecting proposals. A crash in between leaves
+    // signing blocked (execute re-checks the live flag); a second kill_switch
+    // sweeps any proposals that were still pending.
     saveWalletRecord(config.agentWalletDir, record);
+    const rejectedPending = rejectPendingProposalsForKill(
+      config.agentWalletDir,
+      walletId,
+    );
     appendAudit(config.agentWalletDir, {
       ts: new Date().toISOString(),
       action: "kill_switch",
@@ -557,13 +616,14 @@ export async function killSwitch(
       address: record.address,
       ok: true,
       detail: already
-        ? "Kill switch re-asserted (already killed)"
-        : "Signing disabled immediately",
+        ? `Kill switch re-asserted (already killed); rejectedPending=${rejectedPending}`
+        : `Signing disabled immediately; rejectedPending=${rejectedPending}`,
     });
     logger.warn("Agent wallet kill switch activated", {
       walletId,
       address: record.address,
       alreadyKilled: already,
+      rejectedPending,
     });
     return toPublic(record);
   });
@@ -660,6 +720,21 @@ export async function proposeAgentTx(
   config: AppConfig,
   req: TxProposalRequest,
 ): Promise<TxProposalWithReview> {
+  return proposeAgentTxImpl(config, req, { alreadyLocked: false });
+}
+
+/**
+ * Propose implementation.
+ * `alreadyLocked` is for transfer_pls, which already holds withWalletLock
+ * (the mutex is not re-entrant). The public path takes the lock only around
+ * the final policy re-check and save, after simulation, so a kill that landed
+ * during RPC cannot persist a new pending proposal.
+ */
+async function proposeAgentTxImpl(
+  config: AppConfig,
+  req: TxProposalRequest,
+  opts: { alreadyLocked: boolean },
+): Promise<TxProposalWithReview> {
   requireWritable(config);
   await assertLiveRpcChainMatchesConfig(config);
   const record = loadWalletRecord(config.agentWalletDir, req.walletId);
@@ -674,9 +749,9 @@ export async function proposeAgentTx(
     ? (req.data as Hex)
     : "0x") as Hex;
 
-  // Kill/disabled/invalid only.
+  // Kill/disabled/invalid only. This preview only decides whether to simulate.
   const destinationIsContract = await detectIsContract(config, to);
-  const policyCheck = evaluatePolicy({
+  const preview = evaluatePolicy({
     policy: record.policy,
     dailySpend: record.dailySpend,
     tokenDailySpend: record.tokenDailySpend,
@@ -690,11 +765,11 @@ export async function proposeAgentTx(
   let simulation: SimulationResult = {
     attempted: false,
     ok: false,
-    error: policyCheck.allowed
+    error: preview.allowed
       ? undefined
       : "Simulation skipped: wallet write blocked (kill/disabled/invalid)",
   };
-  if (policyCheck.allowed) {
+  if (preview.allowed) {
     simulation = await simulateTx(config, {
       from: record.address,
       to,
@@ -708,38 +783,66 @@ export async function proposeAgentTx(
   const quoteReview = req.quoteReview
     ? normalizeAggregatorQuoteReview(req.quoteReview, now)
     : undefined;
-  const proposal: TxProposal = {
-    id: generateProposalId(),
-    walletId: record.id,
-    from: record.address,
-    to,
-    valueWei: valueWei.toString(),
-    valuePls,
-    data,
-    chainId,
-    network: config.network,
-    createdAt: new Date(now).toISOString(),
-    expiresAt: new Date(now + PROPOSAL_TTL_MS).toISOString(),
-    simulation,
-    policyCheck,
-    status: policyCheck.allowed ? "pending" : "rejected",
-    ...(quoteReview ? { quoteReview } : {}),
+
+  const persist = async (): Promise<TxProposal> => {
+    const fresh = loadWalletRecord(config.agentWalletDir, record.id);
+    fresh.dailySpend = normalizeDailySpend(fresh.dailySpend);
+    fresh.tokenDailySpend = normalizeTokenDailySpend(fresh.tokenDailySpend);
+    const policyCheck = evaluatePolicy({
+      policy: fresh.policy,
+      dailySpend: fresh.dailySpend,
+      tokenDailySpend: fresh.tokenDailySpend,
+      to,
+      valueWei,
+      valuePls,
+      data,
+      destinationIsContract,
+    });
+    const blocked = !policyCheck.allowed;
+    const stored: TxProposal = {
+      id: generateProposalId(),
+      walletId: fresh.id,
+      from: fresh.address,
+      to,
+      valueWei: valueWei.toString(),
+      valuePls,
+      data,
+      chainId,
+      network: config.network,
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + PROPOSAL_TTL_MS).toISOString(),
+      simulation: blocked
+        ? {
+            attempted: false,
+            ok: false,
+            error:
+              "Simulation skipped: wallet write blocked (kill/disabled/invalid)",
+          }
+        : simulation,
+      policyCheck,
+      status: blocked ? "rejected" : "pending",
+      ...(quoteReview ? { quoteReview } : {}),
+    };
+    saveProposal(config.agentWalletDir, stored);
+    appendAudit(config.agentWalletDir, {
+      ts: stored.createdAt,
+      action: "propose_tx",
+      walletId: fresh.id,
+      address: fresh.address,
+      to,
+      valuePls,
+      proposalId: stored.id,
+      ok: policyCheck.allowed,
+      detail: policyCheck.allowed
+        ? `simulation.ok=${stored.simulation.ok}; valueWei=${valueWei}`
+        : stripSecrets(policyCheck.reasons.join("; ")),
+    });
+    return stored;
   };
 
-  saveProposal(config.agentWalletDir, proposal);
-  appendAudit(config.agentWalletDir, {
-    ts: proposal.createdAt,
-    action: "propose_tx",
-    walletId: record.id,
-    address: record.address,
-    to,
-    valuePls,
-    proposalId: proposal.id,
-    ok: policyCheck.allowed,
-    detail: policyCheck.allowed
-      ? `simulation.ok=${simulation.ok}; valueWei=${valueWei}`
-      : stripSecrets(policyCheck.reasons.join("; ")),
-  });
+  const proposal = opts.alreadyLocked
+    ? await persist()
+    : await withWalletLock(record.id, persist);
 
   const reviewSummary = buildProposalReviewSummary(proposal, "propose");
   return { ...proposal, reviewSummary };
@@ -1208,12 +1311,17 @@ export async function transferPls(
   parsePlsToWei(params.amountPls);
 
   return withWalletLock(params.walletId, async () => {
-    const proposal = await proposeAgentTx(config, {
-      walletId: params.walletId,
-      to: assertAddress(params.to),
-      valuePls: params.amountPls,
-      data: "0x",
-    });
+    // Already holding the wallet lock. proposeAgentTx would wait on it forever.
+    const proposal = await proposeAgentTxImpl(
+      config,
+      {
+        walletId: params.walletId,
+        to: assertAddress(params.to),
+        valuePls: params.amountPls,
+        data: "0x",
+      },
+      { alreadyLocked: true },
+    );
 
     if (!proposal.policyCheck.allowed) {
       auditPolicyDeny(config, {
@@ -1532,7 +1640,9 @@ export function agentWalletSystemStatus(config: AppConfig): Record<string, unkno
       eoaNativeTransfers:
         "allowed when wallet enabled and not killed",
       killSwitch:
-        "emergency: sets killed=true, enabled=false (under wallet lock)",
+        "emergency: sets killed=true and enabled=false under the wallet lock, " +
+        "rejects that wallet's pending proposals (they stay rejected after a later clear). " +
+        "The agent cannot clear killed; clear only out-of-band (wallet JSON outside this process)",
       confirmRequired: false,
       recommendation:
         "Wallets are on by default (master key required). For research-only set AGENT_WALLET_ENABLED=false. " +

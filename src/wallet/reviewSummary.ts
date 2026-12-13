@@ -605,7 +605,7 @@ export function buildTxReviewSummary(
   let nextStep: string;
   if (decision === "deny") {
     nextStep =
-      "Do not execute. Clear kill switch / re-enable wallet, or fix invalid address/value.";
+      "Do not execute. A kill is cleared only by the operator out-of-band; re-enable a soft disable with set_agent_policy, or fix invalid address/value.";
   } else if (ctx === "execute" || ctx === "transfer") {
     nextStep =
       "Broadcast path. Re-read headline + destination + value vs gas. Funding authorizes this spend.";
