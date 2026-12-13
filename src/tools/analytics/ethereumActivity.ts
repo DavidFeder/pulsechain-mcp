@@ -31,7 +31,7 @@ const ACTIVITY_NOTE =
   "DexScreener publishes pair volume and transaction counts, not individual swaps. " +
   "swaps stays empty. A missing volume, liquidity, or transaction count stays null and is not scored as zero. " +
   "h1 and h6 volume and transaction windows are included when published. A missing window stays null. " +
-  "m5 volume and transaction windows, shorter price changes, pair labels, and base and quote liquidity stay null when unpublished. " +
+  "m5 volume and transaction windows, shorter price changes, pair labels, base and quote liquidity, and boosts_active stay null when unpublished. " +
   "This is not PulseX. " +
   WETH_NOTE;
 
@@ -39,7 +39,7 @@ const MAJOR_ACTIVITY_NOTE =
   "DexScreener publishes pair volume and transaction counts, not individual swaps. " +
   "swaps stays empty. A missing volume, liquidity, or transaction count stays null and is not scored as zero. " +
   "h1 and h6 volume and transaction windows are included when published. A missing window stays null. " +
-  "m5 volume and transaction windows, shorter price changes, pair labels, and base and quote liquidity stay null when unpublished. " +
+  "m5 volume and transaction windows, shorter price changes, pair labels, base and quote liquidity, and boosts_active stay null when unpublished. " +
   "This is not PulseX. " +
   "Pools include Ethereum WETH, USDC, USDT, or DAI. On PulseChain those same addresses are state-fork copies, not bridged e* tokens.";
 
@@ -47,7 +47,7 @@ const EXTENDED_ACTIVITY_NOTE =
   "DexScreener publishes pair volume and transaction counts, not individual swaps. " +
   "swaps stays empty. A missing volume, liquidity, or transaction count stays null and is not scored as zero. " +
   "h1 and h6 volume and transaction windows are included when published. A missing window stays null. " +
-  "m5 volume and transaction windows, shorter price changes, pair labels, and base and quote liquidity stay null when unpublished. " +
+  "m5 volume and transaction windows, shorter price changes, pair labels, base and quote liquidity, and boosts_active stay null when unpublished. " +
   "This is not PulseX. " +
   "Pools include Ethereum WETH, USDC, USDT, DAI, WBTC, or stETH. On PulseChain those same addresses are state-fork copies, not bridged e* tokens. WBTC and stETH here are not bridged e* tokens.";
 
@@ -163,6 +163,7 @@ export function ethereumActivityRow(pair: DexScreenerPairSummary, nowMs: number 
     liquidity_base: windows.liquidity_base ?? null,
     liquidity_quote: windows.liquidity_quote ?? null,
     labels: windows.labels ?? null,
+    boosts_active: windows.boosts_active ?? null,
     txns_m5: windows.txns_m5 ?? null,
     txns_h1: windows.txns_h1 ?? null,
     txns_h6: windows.txns_h6 ?? null,

@@ -841,6 +841,7 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     expect(price.price_change_h1).toBe(0.2);
     expect(price.txns_h24).toBeNull();
     expect(price.volume_usd_m5).toBeNull();
+    expect(price.boosts_active).toBeNull();
     expect(price.txns_m5).toBeNull();
     expect(price.labels).toBeNull();
     expect(price.liquidity_base).toBeNull();
@@ -893,6 +894,7 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
             priceChange: { m5: -0.05, h24: 1.5 },
             volume: { h24: 1000, m5: 12 },
             liquidity: { usd: 250000, base: 4, quote: 9 },
+            boosts: { active: 0 },
             txns: { m5: { buys: 2, sells: 1 }, h24: { buys: 3, sells: 4 } },
           },
         ]),
@@ -905,6 +907,7 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     expect(price.labels).toEqual(["v3"]);
     expect(price.liquidity_base).toBe(4);
     expect(price.liquidity_quote).toBe(9);
+    expect(price.boosts_active).toBe(0);
     expect(price.signing).toBe(false);
     const liquidity = await ethTokenLiquidity(loadConfig({}), HEX, 5);
     expect(liquidity.pairs[0]?.volume_usd_m5).toBe(12);
@@ -912,6 +915,7 @@ describe("Ethereum holder leagues and token safety stay research-only", () => {
     expect(liquidity.pairs[0]?.labels).toEqual(["v3"]);
     expect(liquidity.pairs[0]?.liquidity_base).toBe(4);
     expect(liquidity.pairs[0]?.liquidity_quote).toBe(9);
+    expect(liquidity.pairs[0]?.boosts_active).toBe(0);
     expect(liquidity.pairs[0]?.price_change_m5).toBe(-0.05);
   });
 

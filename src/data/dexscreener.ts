@@ -113,6 +113,11 @@ export interface DexScreenerPairSummary {
   marketCap?: number | null;
   pairCreatedAt?: number | null;
   /**
+   * Active boost count when the pair publishes `boosts.active`.
+   * Kept on Ethereum reads. Stripped on PulseChain so those payloads stay unchanged.
+   */
+  boostsActive?: number;
+  /**
    * Present only on search results after spoof-aware rank/annotate.
    * Address-keyed tools never set this.
    */
@@ -515,8 +520,28 @@ export function normalizeDexScreenerPair(
   if (p.pairCreatedAt !== undefined) {
     summary.pairCreatedAt = numOrNull(p.pairCreatedAt);
   }
+  const boosts = asRecord(p.boosts);
+  const boostsActive = boosts ? numOrNull(boosts.active) : null;
+  if (boostsActive !== null) summary.boostsActive = boostsActive;
 
   return summary;
+}
+
+/**
+ * PulseChain pair payloads do not grow a boosts field.
+ * Ethereum reads keep a published active count, including a real 0.
+ */
+function boostsForChain(
+  pairs: DexScreenerPairSummary[],
+  chainId: string,
+): DexScreenerPairSummary[] {
+  if (chainId.trim().toLowerCase() === "ethereum") return pairs;
+  return pairs.map((pair) => {
+    if (pair.boostsActive === undefined) return pair;
+    const next = { ...pair };
+    delete next.boostsActive;
+    return next;
+  });
 }
 
 /** Extract pair array from various DexScreener response shapes. */
@@ -1154,7 +1179,7 @@ export async function searchDexScreenerPairs(
   }
 
   // Search-only: demote/annotate same-ticker unknowns; do not filter discovery out.
-  const ranked = rankAndAnnotateSearchPairs(pairs);
+  const ranked = rankAndAnnotateSearchPairs(boostsForChain(pairs, chainId));
 
   // When query matches known catalog assets and upstream omits them, surface
   // explicit missing-canonical guidance + address follow-ups (never invent pairs).
@@ -1212,7 +1237,7 @@ export async function getDexScreenerPair(
       chainId,
     });
   }
-  const pairs = normalizePairList(res.body);
+  const pairs = boostsForChain(normalizePairList(res.body), chainId);
   return {
     ok: true,
     source: "dexscreener",
@@ -1248,7 +1273,7 @@ export async function getDexScreenerTokenPairs(
       chainId,
     });
   }
-  const pairs = normalizePairList(res.body);
+  const pairs = boostsForChain(normalizePairList(res.body), chainId);
   return {
     ok: true,
     source: "dexscreener",
@@ -1379,7 +1404,7 @@ export async function getDexScreenerTokens(
       chainId,
     });
   }
-  const pairs = normalizePairList(res.body);
+  const pairs = boostsForChain(normalizePairList(res.body), chainId);
   const includeOrders = options.includeOrders === true;
   const orders = includeOrders
     ? await fetchDexScreenerOrdersForTokens(config, chainId, limited, options)

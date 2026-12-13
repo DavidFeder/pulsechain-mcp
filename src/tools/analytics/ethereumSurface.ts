@@ -824,6 +824,7 @@ type EthereumDexPair = {
   marketCap?: number | null;
   pairCreatedAt?: number | null;
   txns?: Record<string, { buys?: number; sells?: number }>;
+  boostsActive?: number;
 };
 
 function finiteNonNegative(value: unknown): number | null {
@@ -893,6 +894,11 @@ function pairLabels(pair: EthereumDexPair | undefined): string[] | null {
   return labels.length > 0 ? labels : null;
 }
 
+function boostsActive(pair: EthereumDexPair | undefined): number | null {
+  const value = pair?.boostsActive;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 function liquiditySide(
   pair: EthereumDexPair | undefined,
   side: "base" | "quote",
@@ -954,6 +960,7 @@ export async function ethTokenPrice(config: AppConfig, address: Address) {
     liquidity_base: liquiditySide(best, "base"),
     liquidity_quote: liquiditySide(best, "quote"),
     labels: pairLabels(best),
+    boosts_active: boostsActive(best),
     market_cap: best?.marketCap ?? null,
     fdv: typeof best?.fdv === "number" && Number.isFinite(best.fdv) ? best.fdv : null,
     price_native:
@@ -979,7 +986,7 @@ export async function ethTokenPrice(config: AppConfig, address: Address) {
     note:
       priceUsd === null
         ? "No public DexScreener Ethereum pair lists this address as the base token, so no USD price was invented. Omit chain for the PulseChain subgraph price."
-        : "USD price is the deepest public DexScreener Ethereum pair. fdv, price_native, quote_token, volume_usd_m5, txns_m5, labels, and base and quote liquidity are that pair's published figures. A missing figure stays null. It is not PulseX derivedUSD and there is no PLS price. Omit chain for the PulseChain call.",
+        : "USD price is the deepest public DexScreener Ethereum pair. fdv, price_native, quote_token, volume_usd_m5, txns_m5, labels, base and quote liquidity, and boosts_active are that pair's published figures. boosts_active is not a lookup of the latest boosts page. A missing figure stays null. It is not PulseX derivedUSD and there is no PLS price. Omit chain for the PulseChain call.",
   };
 }
 
@@ -1025,6 +1032,7 @@ export async function ethTokenLiquidity(
       liquidity_base: liquiditySide(pair, "base"),
       liquidity_quote: liquiditySide(pair, "quote"),
       labels: pairLabels(pair),
+      boosts_active: boostsActive(pair),
       volume_usd_h24: pair.volume?.h24 ?? null,
       volume_usd_m5: finiteVolume(pair, "m5"),
       price_usd: priceUsd,
@@ -1056,7 +1064,7 @@ export async function ethTokenLiquidity(
     note:
       rows.length === 0
         ? "No public DexScreener Ethereum pairs were found. Liquidity was not scored as zero. Omit chain for PulseX reserves."
-        : "USD liquidity is the public DexScreener pair quote, not PulseX reserveUSD. Pairs are ordered by published USD liquidity. price_usd is set only when this token is the base token. m5 windows, shorter price changes, labels, and base and quote liquidity stay null when unpublished. A missing figure stays null. Omit chain for the PulseChain call.",
+        : "USD liquidity is the public DexScreener pair quote, not PulseX reserveUSD. Pairs are ordered by published USD liquidity. price_usd is set only when this token is the base token. m5 windows, shorter price changes, labels, base and quote liquidity, and boosts_active stay null when unpublished. boosts_active is not a lookup of the latest boosts page. A missing figure stays null. Omit chain for the PulseChain call.",
   };
 }
 

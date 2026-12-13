@@ -71,6 +71,7 @@ const VIEW_ABI = parseAbi([
   "function wplsContract() view returns (address)",
   "function tokenImage() view returns (address)",
   "function isAlreadyProcessed(uint256) view returns (bool)",
+  "function failedMessageGasLimit(bytes32) view returns (uint256)",
   "function version() view returns (string)",
   "function getTokenInterfacesVersion() view returns (uint64,uint64,uint64)",
   "function mintingFinished() view returns (bool)",
@@ -167,6 +168,7 @@ const SEL = {
   wpls: selector("wplsContract"),
   tokenImage: selector("tokenImage"),
   alreadyProcessed: selector("isAlreadyProcessed", [0n]),
+  failedMessageGasLimit: selector("failedMessageGasLimit", [ZERO_BYTES32]),
   tokenVersion: selector("version"),
   tokenInterfaces: selector("getTokenInterfacesVersion"),
   mintingFinished: selector("mintingFinished"),
@@ -416,6 +418,10 @@ function callResult(to: string, data: string, opts: MockOpts): string {
   if (sel === SEL.alreadyProcessed) {
     if (!opts.alreadyProcessed) throw new Error(`unexpected selector ${sel}`);
     return word(opts.alreadyProcessed === "yes" ? "1" : "0");
+  }
+  if (sel === SEL.failedMessageGasLimit) {
+    if (!opts.messageViews) throw new Error(`unexpected selector ${sel}`);
+    return word("7a120");
   }
   if (sel === SEL.tokenVersion) {
     if (!opts.bridgedMeta) throw new Error(`unexpected selector ${sel}`);
@@ -1173,6 +1179,7 @@ describe("omnibridge research tools", () => {
       expect(row.messagesSigned).toBeNull();
       expect(row.messageFixed).toBeNull();
       expect(row.transactionHash).toBeNull();
+      expect(row.failedMessageGasLimit).toBeNull();
     }
     expect(pulseMissing.every((row) => row.requiredSignatures === "1")).toBe(true);
     expect(pulseMissing.every((row) => row.messagesMeetThreshold === true)).toBe(true);
@@ -1195,6 +1202,7 @@ describe("omnibridge research tools", () => {
     expect(pulse.every((row) => row.messagesSigned === false)).toBe(true);
     expect(pulse.every((row) => row.messageFixed === true)).toBe(true);
     expect(pulse.every((row) => row.transactionHash === word("c0ffee"))).toBe(true);
+    expect(pulse.every((row) => row.failedMessageGasLimit === "500000")).toBe(true);
     expect(pulse.every((row) => row.requiredSignatures === "1")).toBe(true);
     expect(pulse.every((row) => row.messagesMeetThreshold === true)).toBe(true);
     expect(pulse.every((row) => row.affirmationsMeetThreshold === true)).toBe(true);
@@ -1331,6 +1339,8 @@ describe("omnibridge research tools", () => {
     expect(token?.defaultLimits?.note).toMatch(/not inflow/);
     const pulse = info.messages?.filter((row) => row.chain === "pulsechain") ?? [];
     expect(pulse[0]?.alreadyProcessed).toBe(true);
+    expect(pulse[0]?.failedMessageGasLimit).toBe("500000");
+    expect(pulse[0]?.note).toMatch(/does not relay|not a relay|does not execute/i);
     expect(JSON.stringify(pulse[0])).not.toMatch(/0x[a-fA-F0-9]{130}(?![a-fA-F0-9])/);
 
     const weth = await bridgedTokenLookup(loadConfig({}), BRIDGED_WETH_ADDRESS);

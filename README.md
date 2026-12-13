@@ -131,7 +131,7 @@ DexScreener rankings and the DexScreener tools:
 - `quotes=major` adds USDC, USDT, and DAI pools. `quotes=extended` adds WBTC and stETH to that set. Omit `quotes` and the WETH-only list stays. `quotes` here is a pool filter, not a swap quote.
 - Ranked pairs and recent activity include h1 and h6 volume, the h24 price change, and pair age when DexScreener publishes them. A missing figure is omitted on rankings and stays null on activity.
 - Ranked pairs include published `market_cap` and `fdv` when present.
-- Ranked pairs, recent activity, price, and liquidity also include published m5 volume and transaction windows, shorter price changes, pair labels, and base and quote liquidity. A missing figure is omitted on rankings and stays null on activity, price, and liquidity.
+- Ranked pairs, recent activity, price, and liquidity also include published m5 volume and transaction windows, shorter price changes, pair labels, and base and quote liquidity. They also include `boosts_active` when the pair publishes it. That count is not limited to the latest boosts page. A missing figure is omitted on rankings and stays null on activity, price, and liquidity. Omit `chain` and PulseChain pair payloads do not add that field.
 
 Prices, liquidity, and safety:
 
@@ -148,7 +148,9 @@ DefiLlama and market overview:
 - Protocol rows are capped at eight rows that have a finite 24h figure, plus USD stablecoin leaders.
 - Yield pools are capped at eight rows with a finite TVL and APY. The full list is not copied.
 - The bridges section is at most eight protocol rows. A failed bridges read stays null.
-- Fees add `revenue_24h` only when DefiLlama publishes a finite figure. It is not summed from protocol rows. Chart series are not copied.
+- Fees add `revenue_24h` only when DefiLlama publishes a finite figure. It is not summed from protocol rows. Overview chart breakdowns are not copied.
+- `get_market_overview` also adds `defillama_derivatives`: at most eight protocol rows with a finite 24h figure. A failed read stays null.
+- The stablecoin section adds `daily`: at most the last 8 chain-total USD points. A failed chart read leaves `daily` empty and keeps the snapshot. Per-asset chart series are not copied.
 
 History, HEX, holders, and activity:
 
@@ -193,7 +195,7 @@ Optional `messageId` adds:
 - A known AMB `dataSelectorName` when one matches
 - Rows deduped by AMB bridge address, with `sharedAmbWith`
 - `gasLimitWithinMax`, comparing request gas to AMB `maxGasPerTx`
-- `alreadyProcessed` from `isAlreadyProcessed` on the collected signature count. Calldata and signature bytes are not returned
+- `alreadyProcessed` from `isAlreadyProcessed` on the collected signature count. `failedMessageGasLimit` is the public AMB view for that id. Calldata and signature bytes are not returned
 
 `messageSender` and `messageSourceChainId` are the in-flight AMB context, not a historical sender.
 
