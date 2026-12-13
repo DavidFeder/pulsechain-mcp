@@ -36,7 +36,7 @@ import {
   ethereumSameAddressFields,
   resolveEthereumToken,
 } from "../../data/researchChain.js";
-import { getVerifiedEthereumClient } from "../../data/rpc.js";
+import { fetchBlockSummary, getVerifiedEthereumClient } from "../../data/rpc.js";
 import { normalizeAbi, normalizeArgs } from "./operations.js";
 
 export function ethereumExplorerRead(config: AppConfig) {
@@ -626,25 +626,14 @@ export async function ethReadContract(
 export async function ethGetBlock(config: AppConfig, blockNumber?: string) {
   try {
     const client = await ethClient(config);
-    const block =
+    const block = await fetchBlockSummary(
+      client,
       blockNumber === undefined || blockNumber === "" || blockNumber === "latest"
-        ? await client.getBlock({ blockTag: "latest" })
-        : await client.getBlock({ blockNumber: BigInt(blockNumber) });
+        ? "latest"
+        : BigInt(blockNumber),
+    );
     return {
-      number: block.number !== null ? block.number.toString() : null,
-      hash: block.hash,
-      timestamp: block.timestamp.toString(),
-      parentHash: block.parentHash,
-      miner: block.miner,
-      gasUsed: block.gasUsed.toString(),
-      gasLimit: block.gasLimit.toString(),
-      baseFeePerGas:
-        block.baseFeePerGas !== null && block.baseFeePerGas !== undefined
-          ? block.baseFeePerGas.toString()
-          : null,
-      transactions: Array.isArray(block.transactions)
-        ? block.transactions.length
-        : 0,
+      ...block,
       chainId: ETHEREUM_CHAIN_ID,
       chain: "ethereum" as const,
       nativeSymbol: ETHEREUM_NATIVE_SYMBOL,
