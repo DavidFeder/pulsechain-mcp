@@ -2,6 +2,14 @@
 
 Install from GitHub. Clone the repository, run `npm install` and `npm run build`, then point the MCP host at `node` and the absolute path to `dist/index.js`. A published npm package is not the install path. Research-only default and wallet behavior are unchanged.
 
+# Release notes — pulsechain-mcp 1.2.16
+
+## What shipped (1.2.16)
+
+- `get_recent_swaps` with `chain=ethereum` still returns DexScreener pair activity. `swaps` is a short public window of v2 and v3 Swap logs (at most 20 blocks, 4 pairs, and 25 rows) with pair, token0, token1, and raw amounts. An empty window stays empty. A missing token read leaves tokens null. This is not USD and not `getReserves`.
+- `get_wallet_swaps` with `chain=ethereum` still keeps known Uniswap, SushiSwap, 1inch, 0x, and Paraswap router transactions, including failed ones. One receipt Swap log fills pair, tokens, and amounts. Several logs are returned as `hops`. Failed or undecoded rows leave those fields null.
+- Omit `chain` and the PulseX paths are unchanged. `get_smart_money_feed` still does not invent swaps. No new tool names. No signing, quotes, or transaction construction.
+
 # Release notes — pulsechain-mcp 1.2.15
 
 ## What shipped (1.2.15)

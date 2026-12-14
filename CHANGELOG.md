@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Install from GitHub. Clone the repository, run `npm install` and `npm run build`, then point the MCP host at `node` and the absolute path to `dist/index.js`. A published npm package is not the install path. Research-only default and wallet behavior are unchanged.
 
+## [1.2.16] - 2026-12-14
+
+`get_recent_swaps` with `chain=ethereum` still returns DexScreener pair activity. `swaps` is a short public window of v2 and v3 Swap logs: at most 20 blocks, at most 4 pairs, and at most 25 rows. Each row has the pair (the log address), `token0` and `token1` when those public views answer, and the raw event amounts. An empty window stays empty. A missing token read leaves `tokens` null. Amounts are not USD. This does not call `getReserves`. `skip` pages the DexScreener activity list only. `get_wallet_swaps` with `chain=ethereum` still lists public explorer transactions to known Uniswap, SushiSwap, 1inch, 0x, and Paraswap routers, including failed transactions. A successful receipt with one Swap log fills pair, tokens, and amounts. Several logs in one receipt are returned as `hops` and do not pick a single pair. Failed or undecoded rows leave those fields null. Other venues stay omitted. Omit `chain` and the PulseX paths are unchanged. `get_smart_money_feed` still does not invent swaps. No new tool names. No signing, quotes, or transaction construction.
+
 ## [1.2.15] - 2026-12-13
 
 `get_block` no longer reports 0 transactions when an RPC block header omits `transactions` or returns a non-array. The read fails with an RPC error. A multi-RPC list tries the next endpoint for that call and does not cool down the node that omitted the field. An empty `transactions` array still returns 0. A null block is still not found and does not fail over. The Ethereum `get_block` path uses the same rule. No wallet, spend-cap, or allowlist changes.
