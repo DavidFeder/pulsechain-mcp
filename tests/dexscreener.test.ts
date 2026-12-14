@@ -914,6 +914,49 @@ describe("high-level search / pair / token pairs (shipped)", () => {
     }
   });
 
+  it("keeps a published boost count on Ethereum and omits it on PulseChain", async () => {
+    const boosted = {
+      ...SAMPLE_PAIR,
+      chainId: "ethereum",
+      boosts: { active: 0 },
+    };
+    const fetchImpl = vi.fn(async () => {
+      return new Response(JSON.stringify({ pair: boosted }), { status: 200 });
+    });
+    const pulse = await getDexScreenerPair(cfg, SAMPLE_PAIR.pairAddress, {
+      chainId: "pulsechain",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      skipSpacing: true,
+    });
+    expect(pulse.ok).toBe(true);
+    if (pulse.ok) {
+      expect(pulse.data.pair).not.toHaveProperty("boostsActive");
+    }
+    const eth = await getDexScreenerPair(cfg, SAMPLE_PAIR.pairAddress, {
+      chainId: "ethereum",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      skipSpacing: true,
+    });
+    expect(eth.ok).toBe(true);
+    if (eth.ok) {
+      expect(eth.data.pair?.boostsActive).toBe(0);
+    }
+    const missing = await getDexScreenerPair(cfg, SAMPLE_PAIR.pairAddress, {
+      chainId: "ethereum",
+      fetchImpl: vi.fn(async () => {
+        return new Response(
+          JSON.stringify({ pair: { ...SAMPLE_PAIR, chainId: "ethereum", boosts: { active: "nope" } } }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch,
+      skipSpacing: true,
+    });
+    expect(missing.ok).toBe(true);
+    if (missing.ok) {
+      expect(missing.data.pair).not.toHaveProperty("boostsActive");
+    }
+  });
+
   it("getDexScreenerTokenPairs rejects bad address soft", async () => {
     const result = await getDexScreenerTokenPairs(cfg, "not-an-address", {
       skipSpacing: true,

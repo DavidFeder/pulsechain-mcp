@@ -159,7 +159,7 @@ export function registerFreeTierAnalyticsTools(
       "(not a rolling 24h window — see volume_window). Catalog origin labels " +
       "attach for known addresses. Public data only. " +
       "Optional chain=ethereum uses the deepest public DexScreener pair where this address is the base token. " +
-      "That path adds fdv, price_native, the quote token, volume_usd_m5, txns_m5, labels, and base and quote liquidity when they are published, and has no PLS price. " +
+      "That path adds fdv, price_native, the quote token, volume_usd_m5, txns_m5, labels, base and quote liquidity, and boosts_active when they are published, and has no PLS price. " +
       "A missing figure stays null. Omit chain for the PulseX price.",
     category: "analytics",
     inputSchema: {
@@ -565,7 +565,7 @@ export function registerFreeTierAnalyticsTools(
       "Optional chain=ethereum ranks public DexScreener pools that include Ethereum WETH " +
       "(research-only, no signing, not every Ethereum pair and not PulseX). " +
       'quotes=major also includes USDC, USDT, and DAI. quotes=extended adds WBTC. Omit quotes for WETH only. ' +
-      "Published m5, h1, and h6 volume, price-change windows, pair labels, base and quote liquidity, market cap, fdv, and pair age are included when present. A missing figure is omitted. " +
+      "Published m5, h1, and h6 volume, price-change windows, pair labels, base and quote liquidity, boosts_active, market cap, fdv, and pair age are included when present. boosts_active is the pair's published count, not a lookup of the latest boosts page. A missing figure is omitted. " +
       "Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
@@ -679,7 +679,10 @@ export function registerFreeTierAnalyticsTools(
       "24h figure, the stablecoin section lists USD assets with a finite Ethereum " +
       "circulating figure, and yields lists at most eight pools with a finite TVL " +
       "and APY. The fees section adds revenue_24h only when DefiLlama publishes a finite figure. " +
-      "It is not summed from protocol rows. Those sections are not PulseX. Volume, pair counts, PLS price, and " +
+      "It is not summed from protocol rows. It also adds a derivatives section with at most eight protocol rows. " +
+      "A failed derivatives read stays null. The stablecoin section adds daily: at most the last 8 chain-total USD points. " +
+      "A failed chart read leaves daily empty and keeps the snapshot. Per-asset chart series and overview chart breakdowns are not copied. " +
+      "Those sections are not PulseX. Volume, pair counts, PLS price, and " +
       "gainers stay empty on that path. Omit chain for PulseX.",
     category: "analytics",
     inputSchema: {
@@ -969,7 +972,7 @@ export function registerFreeTierAnalyticsTools(
       "Pool liquidity breakdown for a token: all major PulseX pairs, " +
       "reserves, and USD liquidity estimates. " +
       "Optional chain=ethereum uses public DexScreener pairs, ordered by published USD liquidity, and does not score a missing list as zero. " +
-      "price_usd is set only when this token is the base token. m5 windows, shorter price changes, labels, and base and quote liquidity stay null when unpublished. Omit chain for the PulseX breakdown.",
+      "price_usd is set only when this token is the base token. m5 windows, shorter price changes, labels, base and quote liquidity, and boosts_active stay null when unpublished. Omit chain for the PulseX breakdown.",
     category: "analytics",
     inputSchema: {
       address: addressSchema,

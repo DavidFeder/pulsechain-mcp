@@ -12,7 +12,9 @@ import {
   buildDefiLlamaChainsUrl,
   buildDefiLlamaCoinChartUrl,
   buildDefiLlamaDexOverviewUrl,
+  buildDefiLlamaDerivativesOverviewUrl,
   buildDefiLlamaFeesOverviewUrl,
+  buildDefiLlamaStablecoinChartUrl,
   buildDefiLlamaHistoricalChainTvlUrl,
   buildDefiLlamaProtocolsUrl,
   buildDefiLlamaStablecoinChainsUrl,
@@ -103,6 +105,12 @@ describe("DefiLlama URL builders (shipped)", () => {
     );
     expect(buildDefiLlamaFeesOverviewUrl()).toBe(
       `${DEFILLAMA_API_BASE}/overview/fees/Ethereum?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true`,
+    );
+    expect(buildDefiLlamaDerivativesOverviewUrl()).toBe(
+      `${DEFILLAMA_API_BASE}/overview/derivatives/Ethereum?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true`,
+    );
+    expect(buildDefiLlamaStablecoinChartUrl()).toBe(
+      `${DEFILLAMA_STABLECOINS_API_BASE}/stablecoincharts/Ethereum`,
     );
     expect(buildDefiLlamaStablecoinChainsUrl()).toBe(
       `${DEFILLAMA_STABLECOINS_API_BASE}/stablecoinchains`,
@@ -197,6 +205,7 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.defillama_aggregators).toBeNull();
     expect(overview.defillama_yields).toBeNull();
     expect(overview.defillama_bridges).toBeNull();
+    expect(overview.defillama_derivatives).toBeNull();
     expect(overview.stablecoins).toBeNull();
     const history = await getEthereumTokenHistory(
       { httpTimeoutMs: 1000 },
@@ -378,6 +387,10 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(overview.error).toBeNull();
     expect(overview.defillama_yields).toBeNull();
     expect(overview.defillama_bridges).toBeNull();
+    expect(overview.defillama_derivatives).toBeNull();
+    expect(overview.stablecoins?.daily).toEqual([]);
+    expect(overview.method).toMatch(/overview\/derivatives\/Ethereum/);
+    expect(overview.method).toMatch(/stablecoincharts\/Ethereum/);
     expect(overview.method).toMatch(/overview\/bridges\/Ethereum/);
   });
 
@@ -430,6 +443,97 @@ describe("DefiLlama Ethereum research reads", () => {
     expect(JSON.stringify(overview.defillama_bridges)).not.toMatch(/totalDataChart|PulseOnly/);
     expect(overview.defillama_bridges?.note).toMatch(/not OmniBridge relay/);
     expect(overview.defillama_dex).toBeNull();
+    expect(overview.signing).toBe(false);
+  });
+
+  it("adds a capped derivatives section and the last eight stablecoin totals", async () => {
+    const protocols = [
+      { name: "Missing" },
+      ...Array.from({ length: 9 }, (_, i) => ({
+        name: `Deriv${i}`,
+        total24h: 9 - i,
+        change_1d: 1,
+      })),
+    ];
+    const chart = [
+      { date: "nope", totalCirculatingUSD: { peggedUSD: 1 } },
+      { date: 1_700_000_000, totalCirculating: { peggedUSD: 1, peggedEUR: 99 } },
+      { date: 1_700_086_400, totalCirculatingUSD: { peggedEUR: 7 } },
+      ...Array.from({ length: 9 }, (_, i) => ({
+        date: 1_700_172_800 + i * 86_400,
+        totalCirculatingUSD: { peggedUSD: i + 2, peggedEUR: 99 },
+      })),
+    ];
+    const fetchImpl = marketFetch((url) => {
+      if (url.includes("/v2/chains")) {
+        return new Response(
+          JSON.stringify([{ name: "Ethereum", tvl: 50, tokenSymbol: "ETH" }]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/v2/historicalChainTvl/")) {
+        return new Response(JSON.stringify([{ date: 1_700_000_000, tvl: 40 }]), {
+          status: 200,
+        });
+      }
+      if (url.includes("/overview/derivatives/")) {
+        expect(url).toContain("excludeTotalDataChartBreakdown=true");
+        return new Response(
+          JSON.stringify({
+            total24h: 20,
+            total48hto24h: 15,
+            total7d: 100,
+            change_1d: 0.5,
+            protocols,
+            totalDataChart: [[1, 2]],
+            totalDataChartBreakdown: [[1, { Gmx: 2 }]],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("stablecoinchains")) {
+        return new Response(
+          JSON.stringify([
+            { name: "Ethereum", totalCirculatingUSD: { peggedUSD: 42, peggedEUR: 7 } },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/stablecoincharts/")) {
+        return new Response(JSON.stringify(chart), { status: 200 });
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const overview = await getEthereumMarketOverview(
+      { httpTimeoutMs: 1000 },
+      { fetchImpl },
+    );
+    expect(overview.tvl_usd).toBe(50);
+    expect(overview.volume_24h).toBeNull();
+    expect(overview.defillama_derivatives?.volume_24h).toBe(20);
+    expect(overview.defillama_derivatives?.volume_previous_24h).toBe(15);
+    expect(overview.defillama_derivatives?.volume_7d).toBe(100);
+    expect(overview.defillama_derivatives?.change_1d).toBe(0.5);
+    expect(overview.defillama_derivatives?.protocols).toHaveLength(8);
+    expect(overview.defillama_derivatives?.protocols[0]?.name).toBe("Deriv0");
+    expect(overview.defillama_derivatives?.protocols.map((row) => row.name)).not.toContain(
+      "Missing",
+    );
+    expect(overview.defillama_derivatives?.protocols.map((row) => row.name)).not.toContain(
+      "Deriv8",
+    );
+    expect(overview.defillama_derivatives?.note).toMatch(/Not options notional/);
+    expect(overview.defillama_derivatives?.note).toMatch(/not PulseX/);
+    expect(JSON.stringify(overview.defillama_derivatives)).not.toMatch(
+      /totalDataChart|Gmx|breakdown/,
+    );
+    expect(overview.stablecoins?.circulating_usd).toBe(42);
+    expect(overview.stablecoins?.daily).toHaveLength(8);
+    expect(overview.stablecoins?.daily[0]?.circulating_usd).toBe(3);
+    expect(overview.stablecoins?.daily[7]?.circulating_usd).toBe(10);
+    expect(overview.stablecoins?.daily.map((row) => row.circulating_usd)).not.toContain(1);
+    expect(JSON.stringify(overview.stablecoins?.daily)).not.toMatch(/peggedEUR|99/);
+    expect(overview.stablecoins?.note).toMatch(/Per-asset chart series are not copied/);
     expect(overview.signing).toBe(false);
   });
 

@@ -32,7 +32,7 @@ const WINDOW_NOTE =
   "When DexScreener publishes them, rows include h1 and h6 volume, the h24 price change, pair age, and market_cap or fdv. A missing figure is omitted.";
 
 const PAIR_DEPTH_NOTE =
-  "Pair rows also include the m5 volume and transaction window, the m5, h1, and h6 price changes, labels, and base and quote liquidity when those figures are published. A missing figure is omitted.";
+  "Pair rows also include the m5 volume and transaction window, the m5, h1, and h6 price changes, labels, base and quote liquidity, and boosts_active when those figures are published. boosts_active is the pair's published active boost count, not a lookup of the latest boosts page. A missing figure is omitted.";
 
 const TOKEN_CHANGE_NOTE =
   "best_pair_price_change_h24 is the h24 change on the pair with the largest selected metric, not a weighted average.";
@@ -317,6 +317,8 @@ export interface EthereumPairWindows {
   labels?: string[];
   liquidity_base?: number;
   liquidity_quote?: number;
+  /** Published DexScreener boosts.active. Omitted when the pair does not publish it. */
+  boosts_active?: number;
   pair_created_at?: number;
   age_days?: number;
   market_cap?: number;
@@ -367,6 +369,7 @@ export function ethereumPairWindows(
   const labels = publishedLabels(pair);
   const liquidityBase = finiteNumber(pair.liquidity?.base);
   const liquidityQuote = finiteNumber(pair.liquidity?.quote);
+  const boostsActive = finiteNumber(pair.boostsActive);
   const marketCap = finiteNumber(pair.marketCap);
   const fdv = finiteNumber(pair.fdv);
   return {
@@ -383,6 +386,7 @@ export function ethereumPairWindows(
     ...(labels ? { labels } : {}),
     ...(liquidityBase !== undefined ? { liquidity_base: liquidityBase } : {}),
     ...(liquidityQuote !== undefined ? { liquidity_quote: liquidityQuote } : {}),
+    ...(boostsActive !== undefined ? { boosts_active: boostsActive } : {}),
     ...(createdMs !== undefined ? { pair_created_at: createdMs } : {}),
     ...(age !== undefined ? { age_days: roundDays(age) } : {}),
     ...(marketCap !== undefined ? { market_cap: marketCap } : {}),

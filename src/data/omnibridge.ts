@@ -106,6 +106,7 @@ const MEDIATOR_ABI = parseAbi([
   "function deployedAtBlock() view returns (uint256)",
   "function failedMessageReceiver(bytes32) view returns (address)",
   "function failedMessageDataHash(bytes32) view returns (bytes32)",
+  "function failedMessageGasLimit(bytes32) view returns (uint256)",
   "function numMessagesSigned(bytes32) view returns (uint256)",
   "function messageCallStatus(bytes32) view returns (bool)",
   "function numAffirmationsSigned(bytes32) view returns (uint256)",
@@ -994,6 +995,11 @@ export interface BridgeMessageStatus {
   failedSender: Address | null;
   failedReceiver: Address | null;
   failedDataHash: Hex | null;
+  /**
+   * failedMessageGasLimit(bytes32). Null when the view is absent.
+   * Not calldata and not signature bytes.
+   */
+  failedMessageGasLimit: string | null;
   signaturesCollected: string | null;
   executed: boolean | null;
   /** Decimal string from the AMB. Null when the view is absent. */
@@ -1065,6 +1071,9 @@ async function readMessageStatus(
   const failedDataHash = nonZeroWord(
     await tryView<Hex>(client, bridge, "failedMessageDataHash", [messageId]),
   );
+  const failedGas = await tryView<bigint>(client, bridge, "failedMessageGasLimit", [
+    messageId,
+  ]);
   const signed = await tryView<bigint>(client, bridge, "numMessagesSigned", [
     messageId,
   ]);
@@ -1116,6 +1125,7 @@ async function readMessageStatus(
     failedSender,
     failedReceiver,
     failedDataHash,
+    failedMessageGasLimit: failedGas?.toString() ?? null,
     signaturesCollected: signed?.toString() ?? null,
     executed: executedFlag,
     numAffirmationsSigned: numAffirmationsSigned?.toString() ?? null,
@@ -1360,6 +1370,7 @@ function unavailableMessage(
     failedSender: null,
     failedReceiver: null,
     failedDataHash: null,
+    failedMessageGasLimit: null,
     signaturesCollected: null,
     executed: null,
     numAffirmationsSigned: null,

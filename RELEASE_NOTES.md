@@ -1,3 +1,15 @@
+# Release notes — pulsechain-mcp 1.2.15
+
+## What shipped (1.2.15)
+
+- `get_market_overview` with `chain=ethereum` adds `defillama_derivatives`: at most eight protocol rows with a finite 24h figure. A failed read stays null and does not clear TVL. Overview chart breakdowns are not copied.
+- The Ethereum stablecoin section adds `daily`: at most the last 8 chain-total USD points. A missing point is omitted. A failed chart read leaves `daily` empty and keeps the snapshot. Per-asset chart series are not copied.
+- Ranked Ethereum pairs, recent activity, `get_token_price`, and `get_token_liquidity` include `boosts_active` when DexScreener publishes it on the pair. That count is not a lookup of the latest boosts page. A missing count is omitted on rankings and stays null on activity, price, and liquidity. Omit `chain` and PulseChain pair payloads do not add that field.
+- `omnibridge_info` adds `failedMessageGasLimit` on an optional `messageId`. It is a public AMB view. Calldata and signature bytes are not returned. This is not a relay.
+- `get_block` fails closed when an RPC block header omits `transactions` or returns a non-array, instead of reporting 0. An empty array still returns 0.
+- `kill_switch` and `revoke` are a sticky emergency stop. The agent cannot clear a kill. No spend caps or allowlists were added.
+- No new tool names. No signing, relay, or transaction construction. Health and the tool list stay PulseChain-only when no `ETHEREUM_*` variable is set.
+
 # Release notes — pulsechain-mcp 1.2.14
 
 ## What shipped (1.2.14)

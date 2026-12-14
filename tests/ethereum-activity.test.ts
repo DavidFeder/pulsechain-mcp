@@ -98,6 +98,7 @@ describe("ethereum swap-shaped research", () => {
     expect(recent.activity[0]?.txns_m5).toBeNull();
     expect(recent.activity[0]?.volume_usd_h6).toBeNull();
     expect(recent.activity[0]?.liquidity_quote).toBeNull();
+    expect(recent.activity[0]?.boosts_active).toBeNull();
     expect(recent.count).toBe(0);
     expect(recent.signing).toBe(false);
     expect(recent.filter.scope).toBe("token");
@@ -113,6 +114,7 @@ describe("ethereum swap-shaped research", () => {
             priceChange: { m5: 0.5, h1: 1 },
             volume: { h24: 20, m5: 3 },
             liquidity: { usd: 1000, base: 8, quote: 2 },
+            boosts: { active: 4 },
             txns: { h24: { buys: 2, sells: 1 }, m5: { buys: 1, sells: 1 } },
           },
         ]),
@@ -129,6 +131,7 @@ describe("ethereum swap-shaped research", () => {
     expect(recent.activity[0]?.labels).toEqual(["v2"]);
     expect(recent.activity[0]?.liquidity_base).toBe(8);
     expect(recent.activity[0]?.liquidity_quote).toBe(2);
+    expect(recent.activity[0]?.boosts_active).toBe(4);
     expect(recent.signing).toBe(false);
   });
 
