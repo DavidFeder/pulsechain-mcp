@@ -37,19 +37,20 @@ Do not set `HTTP_TRANSPORT_PORT` for stdio hosts.
 
 ## Install
 
-Use Node.js **24.22.1**, or **22.23.4** / **26.12.1**, or a newer build on those lines. Node.js 20 is end of life and is not supported.
-
-Primary install, no clone:
+Install from GitHub. Use Node.js **24.22.1**, or **22.23.4** / **26.12.1**, or a newer build on those lines. Node.js 20 is end of life and is not supported.
 
 ```bash
-npx -y pulsechain-mcp
+git clone https://github.com/DavidFeder/pulsechain-mcp.git
+cd pulsechain-mcp
+npm install
+npm run build
 ```
 
-The npx package already contains `dist/` and does not run the git `prepare` build. If you are working from a git checkout, use [From source](#from-source).
+`npm install` builds `dist/index.js`. Point the host at `node` and the absolute path to that file. Replace the path below with your clone root. Research-only (`AGENT_WALLET_ENABLED=false`).
 
 ### Claude Desktop, Cursor, and other hosts
 
-Restart the host after saving. Research-only:
+Restart the host after saving.
 
 - **Claude Desktop.** macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`. Windows: `%APPDATA%\Claude\claude_desktop_config.json`.
 - **Cursor.** Project `.cursor/mcp.json`, or Cursor Settings → MCP.
@@ -59,8 +60,8 @@ Restart the host after saving. Research-only:
 {
   "mcpServers": {
     "pulsechain-mcp": {
-      "command": "npx",
-      "args": ["-y", "pulsechain-mcp"],
+      "command": "node",
+      "args": ["REPLACE_WITH_ABSOLUTE_PATH/dist/index.js"],
       "env": {
         "AGENT_WALLET_ENABLED": "false"
       }
@@ -68,6 +69,8 @@ Restart the host after saving. Research-only:
   }
 }
 ```
+
+Ask your AI agent to finish setup — [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md).
 
 ### Environment
 
@@ -85,17 +88,6 @@ Defaults are enough for PulseChain mainnet research. Set only what you need.
 | `AGENT_WALLET_MULTIPROC_STRICT` | Wallets on: unset means strict. `false` or `0` is warn-only. |
 
 Ethereum variables are in [Ethereum environment](#ethereum-environment).
-
-### From source
-
-```bash
-git clone https://github.com/DavidFeder/pulsechain-mcp.git
-cd pulsechain-mcp
-npm install
-npm run build
-```
-
-Point the host at `node` and the absolute path to `dist/index.js`, with `AGENT_WALLET_ENABLED=false`. Ask your AI agent to finish setup — [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md).
 
 ## Ethereum research
 

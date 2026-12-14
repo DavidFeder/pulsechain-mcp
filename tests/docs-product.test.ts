@@ -24,7 +24,14 @@ describe("human README front door (docs product)", () => {
     expect(readme).toMatch(/## Setup \(humans\)|ask your AI agent/i);
     expect(readme).toMatch(/Ask your AI agent to finish setup|ask your AI agent to finish/i);
     expect(readme).toMatch(/docs\/BOOTSTRAP\.md/);
-    expect(readme).toMatch(/npx -y pulsechain-mcp/);
+    expect(readme).toMatch(/git clone https:\/\/github\.com\/DavidFeder\/pulsechain-mcp\.git/);
+    expect(readme).toMatch(/npm install/);
+    expect(readme).toMatch(/npm run build/);
+    expect(readme).toMatch(/"command": "node"/);
+    expect(readme).toMatch(/REPLACE_WITH_ABSOLUTE_PATH\/dist\/index\.js/);
+    expect(readme).toMatch(/AGENT_WALLET_ENABLED": "false"/);
+    expect(readme).not.toMatch(/npx -y pulsechain-mcp/);
+    expect(readme).not.toMatch(/published npm package|published package/i);
     expect(readme).toMatch(/PULSECHAIN_EXPLORER_API/);
     expect(readme).toMatch(/Claude Desktop/);
     expect(readme).toMatch(/Cursor/);
@@ -98,7 +105,10 @@ describe("human README front door (docs product)", () => {
     expect(read("README.md")).not.toMatch(/img\.shields\.io\/npm\/v\/pulsechain-mcp/);
     expect(read("README.md")).not.toMatch(new RegExp(`Version \`${SERVER_VERSION.replace(/\./g, "\\.")}\``));
     expect(read("docs/OPERATOR.md")).not.toMatch(/pulsechain-mcp:1\.\d+\.\d+/);
-    expect(read("docs/BOOTSTRAP.md")).toMatch(/npx -y pulsechain-mcp/);
+    expect(read("docs/BOOTSTRAP.md")).toMatch(/git clone https:\/\/github\.com\/DavidFeder\/pulsechain-mcp\.git/);
+    expect(read("docs/BOOTSTRAP.md")).toMatch(/"command": "node"/);
+    expect(read("docs/BOOTSTRAP.md")).toMatch(/REPLACE_WITH_ABSOLUTE_PATH\/dist\/index\.js/);
+    expect(read("docs/BOOTSTRAP.md")).not.toMatch(/npx -y pulsechain-mcp/);
     expect(read("docs/BOOTSTRAP.md")).toMatch(/PULSECHAIN_EXPLORER_API/);
   });
 
