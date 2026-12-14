@@ -154,8 +154,8 @@ History, HEX, holders, and activity:
 - `blockscout_contract_abi` adds EVM version, optimizer runs, and license when the explorer reports them.
 - `get_scam_alerts` is a heuristic. It omits LP-burn alerts. That omission is not a clean bill of health.
 - `get_smart_money_feed` lists WETH pools above `minUsd`. It does not invent swaps.
-- `get_recent_swaps` returns pair activity and leaves `swaps` empty.
-- `get_wallet_swaps` keeps explorer transactions to known Uniswap, SushiSwap, 1inch, 0x, and Paraswap routers, including failed transactions. Other venues are left out. That is not zero activity.
+- `get_recent_swaps` still returns DexScreener pair activity. `swaps` is a short public window of v2 and v3 Swap logs: pair, token0, token1, and raw amounts. An empty window stays empty. A missing token read leaves tokens null. This is not USD and not `getReserves`.
+- `get_wallet_swaps` keeps explorer transactions to known Uniswap, SushiSwap, 1inch, 0x, and Paraswap routers, including failed transactions. A receipt Swap log fills pair, tokens, and amounts. Failed or undecoded rows leave those null. Other venues are left out. That is not zero activity.
 
 ### OmniBridge
 

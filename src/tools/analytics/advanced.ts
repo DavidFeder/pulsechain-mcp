@@ -491,8 +491,10 @@ export function registerAdvancedAnalyticsTools(
       "(not full history). " +
       "Catalogued pair sides get display_symbol / token_origin (never invented for unknowns). " +
       "Filter by token **address** for identity-sensitive work. " +
-      "Optional chain=ethereum returns pair-level DexScreener volume and transaction counts. " +
-      "swaps stays empty on that path because the source does not publish individual swaps. " +
+      "Optional chain=ethereum returns pair-level DexScreener volume and transaction counts " +
+      "and fills swaps from a short public window of v2 and v3 Swap logs (pair, token0, token1, and raw amounts). " +
+      "An empty log window stays empty. A missing token read leaves tokens null. Amounts are not USD. " +
+      "That path does not call getReserves, quote, or build a transaction. " +
       'quotes=major also includes USDC, USDT, and DAI pools. quotes=extended adds WBTC. Neither can be combined with pair or token. ' +
       "Published h1 and h6 windows stay null when DexScreener does not provide them. " +
       "m5 windows, shorter price changes, labels, and base and quote liquidity also stay null when unpublished. " +
@@ -702,9 +704,11 @@ export function registerAdvancedAnalyticsTools(
       "Methodology: swaps where sender == wallet OR to == wallet, merged & sorted by timestamp desc. " +
       "Deep pages (skip+first>100) set incomplete=true; the merged page is approximate. " +
       "Router-mediated swaps may attribute sender as the router — coverage is best-effort. " +
-      "Optional chain=ethereum reads the public Ethereum explorer and keeps transactions whose to is a known Uniswap router. " +
-      "That path is not PulseX, not USD notional, and not proof of a filled swap. " +
-      "Other venues are omitted and are not treated as zero activity. Failed transactions stay in the list. " +
+      "Optional chain=ethereum reads the public Ethereum explorer and keeps transactions whose to is a known Uniswap, SushiSwap, 1inch, 0x, or Paraswap router. " +
+      "A successful receipt with one v2 or v3 Swap log fills pair, tokens, and raw amounts. Several logs are returned as hops. " +
+      "Failed transactions stay in the list with those fields null. " +
+      "That path is not PulseX, not USD notional, and not proof of a filled swap when the receipt has no Swap log. " +
+      "Other venues are omitted and are not treated as zero activity. " +
       "Omit chain for the PulseX subgraph.",
     category: "analytics",
     inputSchema: {

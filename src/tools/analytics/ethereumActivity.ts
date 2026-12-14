@@ -11,6 +11,15 @@ import {
   type DexScreenerPairSummary,
 } from "../../data/dexscreener.js";
 import { getAccountTxList } from "../../data/explorer.js";
+import {
+  ETH_SWAP_LOG_PAIR_CAP,
+  ETH_SWAP_LOG_ROW_CAP,
+  ETH_SWAP_RECEIPT_CAP,
+  loadEthereumPairSwapWindow,
+  readEthereumReceiptSwaps,
+  type EthereumDecodedSwap,
+  type EthereumSwapWindow,
+} from "../../data/ethereumSwapLogs.js";
 import { SAME_ADDRESS_DISTINCTION } from "../../data/researchChain.js";
 import type { AppConfig } from "../../types.js";
 import { assertAddress } from "../../utils/safety.js";
@@ -253,23 +262,97 @@ function stamp(
   };
 }
 
+const RECENT_SWAP_PREFIX =
+  "DexScreener publishes pair volume and transaction counts. " +
+  "swaps is a separate short public window of v2 and v3 Swap logs " +
+  "(pair, token0, token1, and raw amounts). An empty window stays empty. " +
+  "A missing token read leaves tokens null. Amounts are raw log integers, not USD, " +
+  "and this path does not call getReserves. skip pages DexScreener activity only. ";
+
+const FEED_SWAP_PREFIX =
+  "DexScreener publishes pair volume and transaction counts, not individual swaps. swaps stays empty. ";
+
+function asRecentNote(feedNote: string): string {
+  return feedNote.startsWith(FEED_SWAP_PREFIX)
+    ? RECENT_SWAP_PREFIX + feedNote.slice(FEED_SWAP_PREFIX.length)
+    : feedNote;
+}
+
+const RECENT_METHOD =
+  "DexScreener Ethereum pair activity, plus a short eth_getLogs window of v2 and v3 Swap events. " +
+  "Amounts are raw log integers, not USD. token0 and token1 are public pair views, not getReserves. Not PulseX.";
+
 function activityNote(
   universe: EthereumQuoteUniverse,
   sourceError: string | null,
   partial: boolean,
   failure: string,
+  recent = false,
 ): string {
-  const base =
+  const feed =
     universe === "extended"
       ? EXTENDED_ACTIVITY_NOTE
       : universe === "major"
         ? MAJOR_ACTIVITY_NOTE
         : ACTIVITY_NOTE;
+  const base = recent ? asRecentNote(feed) : feed;
   if (partial) {
     return `${base} One or more anchor reads failed, so this list is partial and was not treated as empty.`;
   }
   if (sourceError) return `${base} ${failure}`;
   return base;
+}
+
+function closedSwapWindow(first: number): EthereumSwapWindow {
+  const rowCap = Math.min(Math.max(first, 1), ETH_SWAP_LOG_ROW_CAP);
+  return {
+    fromBlock: null,
+    toBlock: null,
+    blocks: null,
+    pairsQueried: 0,
+    pairCap: ETH_SWAP_LOG_PAIR_CAP,
+    rowCap,
+    truncated: false,
+  };
+}
+
+async function finishRecent<T extends object>(
+  config: AppConfig,
+  body: T,
+  pairs: string[],
+  first: number,
+) {
+  if (pairs.length === 0) {
+    return {
+      ...body,
+      swap_log_error: null,
+      swap_window: closedSwapWindow(first),
+    };
+  }
+  try {
+    const loaded = await loadEthereumPairSwapWindow(config, pairs, { first });
+    return {
+      ...body,
+      count: loaded.swaps.length,
+      swaps: loaded.swaps,
+      swap_log_error: null,
+      swap_window: loaded.window,
+      method: RECENT_METHOD,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Ethereum Swap log read failed";
+    const note =
+      "note" in body && typeof body.note === "string" ? body.note : "";
+    return {
+      ...body,
+      count: 0,
+      swaps: [],
+      swap_log_error: message,
+      swap_window: closedSwapWindow(first),
+      method: RECENT_METHOD,
+      note: `${note} The Swap log read failed, so swaps were not scored as zero.`.trim(),
+    };
+  }
 }
 
 export async function ethereumSmartMoneyFeed(
@@ -350,31 +433,38 @@ export async function ethereumRecentActivity(
             return a.pair_address.localeCompare(b.pair_address);
           });
     const paged = pageRows(ranked, skip, first);
-    return {
-      ...stamp(loaded.source_error, loaded.universe, loaded.partial),
-      count: 0,
-      activity: closed ? [] : paged.page,
-      activity_count: closed ? 0 : paged.page.length,
-      filter: {
-        pair: null,
-        token: null,
-        minUsd: input.minUsd ?? null,
-        scope:
-          loaded.universe === "extended"
-            ? "extended_quotes"
-            : loaded.universe === "major"
-              ? "major_quotes"
-              : "weth_anchor",
+    const activity = closed ? [] : paged.page;
+    return finishRecent(
+      config,
+      {
+        ...stamp(loaded.source_error, loaded.universe, loaded.partial),
+        count: 0,
+        activity,
+        activity_count: activity.length,
+        filter: {
+          pair: null,
+          token: null,
+          minUsd: input.minUsd ?? null,
+          scope:
+            loaded.universe === "extended"
+              ? "extended_quotes"
+              : loaded.universe === "major"
+                ? "major_quotes"
+                : "weth_anchor",
+        },
+        incomplete: closed ? false : paged.incomplete,
+        method: RECENT_METHOD,
+        note: activityNote(
+          loaded.universe,
+          loaded.source_error,
+          loaded.partial,
+          "The DexScreener read failed, so activity was not scored as zero.",
+          true,
+        ),
       },
-      incomplete: closed ? false : paged.incomplete,
-      method: "DexScreener Ethereum pair activity. Individual swaps are not in this source.",
-      note: activityNote(
-        loaded.universe,
-        loaded.source_error,
-        loaded.partial,
-        "The DexScreener read failed, so activity was not scored as zero.",
-      ),
-    };
+      activity.map((row) => row.pair_address),
+      first,
+    );
   }
   const loaded = await loadPairs(config, { pair: input.pair, token: input.token });
   const ranked = loaded.pairs
@@ -388,23 +478,30 @@ export async function ethereumRecentActivity(
       return a.pair_address.localeCompare(b.pair_address);
     });
   const paged = pageRows(ranked, skip, first);
-  return {
-    ...stamp(loaded.source_error),
-    count: 0,
-    activity: loaded.source_error ? [] : paged.page,
-    activity_count: loaded.source_error ? 0 : paged.page.length,
-    filter: {
-      pair: input.pair ?? null,
-      token: input.token ?? null,
-      minUsd: input.minUsd ?? null,
-      scope: loaded.scope,
+  const activity = loaded.source_error ? [] : paged.page;
+  const recentNote = asRecentNote(ACTIVITY_NOTE);
+  return finishRecent(
+    config,
+    {
+      ...stamp(loaded.source_error),
+      count: 0,
+      activity,
+      activity_count: activity.length,
+      filter: {
+        pair: input.pair ?? null,
+        token: input.token ?? null,
+        minUsd: input.minUsd ?? null,
+        scope: loaded.scope,
+      },
+      incomplete: loaded.source_error ? false : paged.incomplete,
+      method: RECENT_METHOD,
+      note: loaded.source_error
+        ? `${recentNote} The DexScreener read failed, so activity was not scored as zero.`
+        : recentNote,
     },
-    incomplete: loaded.source_error ? false : paged.incomplete,
-    method: "DexScreener Ethereum pair activity. Individual swaps are not in this source.",
-    note: loaded.source_error
-      ? `${ACTIVITY_NOTE} The DexScreener read failed, so activity was not scored as zero.`
-      : ACTIVITY_NOTE,
-  };
+    input.pair ? [input.pair] : activity.map((row) => row.pair_address),
+    first,
+  );
 }
 
 type ExplorerTx = {
@@ -441,7 +538,7 @@ export async function ethereumWalletRouterTxs(
     address,
     routers: ETHEREUM_ROUTERS.map((row) => ({ name: row.name, address: row.address })),
     method:
-      "Ethereum explorer txlist filtered to known Uniswap, SushiSwap, 1inch, 0x, and Paraswap router addresses. Not PulseX and not USD notional.",
+      "Ethereum explorer txlist filtered to known Uniswap, SushiSwap, 1inch, 0x, and Paraswap router addresses. Not PulseX and not USD notional. Receipt Swap logs add pair, tokens, and raw amounts when present.",
     confidence: "low" as const,
     identity_note: SAME_ADDRESS_DISTINCTION,
   };
@@ -453,6 +550,7 @@ export async function ethereumWalletRouterTxs(
       incomplete: true,
       coverage: { scanned: 0, matched: 0, skip, first, windowCap: EXPLORER_WINDOW },
       source_error: null,
+      swap_log_error: null,
       note:
         "The public explorer window is 100 transactions. A deeper skip is not filled in, and that is not zero router activity.",
     };
@@ -476,6 +574,7 @@ export async function ethereumWalletRouterTxs(
       incomplete: false,
       coverage: { scanned: 0, matched: 0, skip, first, windowCap: EXPLORER_WINDOW },
       source_error: err instanceof Error ? err.message : "explorer txlist failed",
+      swap_log_error: null,
       note:
         "The Ethereum explorer read failed, so router activity was not scored as zero. Other venues are not included.",
     };
@@ -503,10 +602,42 @@ export async function ethereumWalletRouterTxs(
   });
   const page = matched.slice(skip, skip + first);
   const incomplete = scanned.length >= window;
+  const receiptHashes = page.filter((row) => !row.failed).map((row) => row.hash);
+  let byHash = new Map<string, EthereumDecodedSwap[]>();
+  let swapLogError: string | null = null;
+  let receiptsRead = 0;
+  if (receiptHashes.some((hash) => typeof hash === "string" && /^0x[a-fA-F0-9]{64}$/.test(hash))) {
+    try {
+      const read = await readEthereumReceiptSwaps(config, receiptHashes);
+      byHash = read.byHash;
+      receiptsRead = Math.min(
+        receiptHashes.filter((hash) => typeof hash === "string" && /^0x[a-fA-F0-9]{64}$/.test(hash))
+          .length,
+        ETH_SWAP_RECEIPT_CAP,
+      );
+      if (read.errors > 0) {
+        swapLogError =
+          "One or more Ethereum receipts could not be read. Those rows leave pair, tokens, and amounts null.";
+      }
+    } catch (err) {
+      swapLogError = err instanceof Error ? err.message : "Ethereum receipt read failed";
+    }
+  }
+  const swaps = page.map((row) => {
+    const hops = row.hash ? byHash.get(row.hash.toLowerCase()) : undefined;
+    const single = hops?.length === 1 ? hops[0] : undefined;
+    return {
+      ...row,
+      pair: single?.pair ?? null,
+      tokens: single?.tokens ?? null,
+      amounts: single?.amounts ?? null,
+      ...(hops && hops.length > 1 ? { hops } : {}),
+    };
+  });
   return {
     ...base,
-    count: page.length,
-    swaps: page,
+    count: swaps.length,
+    swaps,
     incomplete,
     coverage: {
       scanned: scanned.length,
@@ -514,11 +645,18 @@ export async function ethereumWalletRouterTxs(
       skip,
       first,
       windowCap: EXPLORER_WINDOW,
+      receiptsRead,
+      receiptCap: ETH_SWAP_RECEIPT_CAP,
     },
     source_error: null,
+    swap_log_error: swapLogError,
     note:
       "Transactions whose to is a known Uniswap, SushiSwap, 1inch, 0x, or Paraswap router. A router call is not proof of a filled swap. " +
       "Failed transactions stay in the list. Other venues are omitted and are not treated as zero activity. " +
-      "valueEth is the native value, not a USD notional. Not PulseX.",
+      "valueEth is the native value, not a USD notional. Not PulseX. " +
+      "A successful receipt with one v2 or v3 Swap log fills pair, tokens, and raw amounts. " +
+      "Several Swap logs are returned as hops and do not pick one pair. " +
+      "Failed rows and receipts without a Swap log leave pair, tokens, and amounts null. " +
+      "token0 and token1 are public pair views, not getReserves.",
   };
 }
