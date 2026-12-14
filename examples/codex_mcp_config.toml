@@ -16,7 +16,7 @@
 #        (prefer editing this file when many env vars are needed; never pass MASTER_KEY on CLI)
 #
 # Prerequisites:
-#   1. Node.js 20+ on PATH (or set command to absolute path of node)
+#   1. Node.js 24.22.1, or 22.23.4 / 26.12.1, or newer on those lines (not Node 20)
 #   2. npm install && npm run build  →  dist/index.js must exist
 #   3. Replace REPLACE_WITH_ABSOLUTE_PATH with your absolute clone ROOT only
 #      (directory that contains dist/ and package.json — not a parent folder).

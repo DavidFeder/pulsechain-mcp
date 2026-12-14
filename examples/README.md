@@ -3,7 +3,7 @@
 Copy-paste templates for hosting **pulsechain-mcp** over **stdio**.  
 Server version matches **`package.json`** (see `npm pkg get version`).
 
-Published package (research-only): `npx -y pulsechain-mcp`. See the root README. The samples below are the **from source** entry (`node` + absolute `dist/index.js`).
+Install from GitHub, then build. The samples below point the host at `node` and the absolute path to `dist/index.js`. See the root README. Research-only (`AGENT_WALLET_ENABLED=false`).
 
 ## Agents: setup path
 

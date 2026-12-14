@@ -1,6 +1,6 @@
 # Agent bootstrap — pulsechain-mcp
 
-**Start here.** Follow this list top to bottom. Published installs use `npx -y pulsechain-mcp`. Source checkouts clone and build. Do not invent a third path.
+**Start here.** Follow this list top to bottom. Install from GitHub: clone, `npm install`, and `npm run build`. Point the host at `node` and the absolute path to `dist/index.js`. Do not invent a second path.
 
 ---
 
@@ -23,46 +23,6 @@
 
 Node.js **24.22.1** (Active LTS) or newer on a supported line. **22.23.4** and **26.12.1** are the other 21 October 2026 security releases and are fine. Node.js 20 is end of life — do not install it. Check with `node -v` before `npm install`. Details: [SECURITY.md](SECURITY.md#nodejs-runtime-21-october-2026).
 
-### npx (published package)
-
-Research-only. No clone and no master key. Do not set `HTTP_TRANSPORT_PORT`.
-
-Optional env (defaults are fine for mainnet): `PULSECHAIN_RPC_URLS`, `PULSECHAIN_RPC_URL`, `PULSECHAIN_NETWORK`, `PULSECHAIN_EXPLORER_API` (BlockScout API; mainnet default `https://api.scan.pulsechain.com/api`; when `PULSECHAIN_NETWORK=testnet` and this is unset, the server uses the v4 testnet explorer). Ethereum research is optional and off unless a tool call sets `chain` to `ethereum`: `ETHEREUM_RPC_URLS`, `ETHEREUM_RPC_URL`, `ETHEREUM_EXPLORER_API` (default `https://eth.blockscout.com/api`, no key), and secret `ETHEREUM_EXPLORER_API_KEY` only when that explorer host requires one. Example: get_balance for 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 with chain=ethereum. get_token_info with crossChain=true compares the PulseChain state-fork copy, the bridged e* asset, and the pHEX exception without an RPC. Logs, gas, estimate_gas, get_transaction, get_token_history, get_market_overview, get_top_tokens, get_top_pairs, get_honeypots, defillama_pulsechain_tvl, defillama_pulsechain_protocols, and the DexScreener tools accept the same chain parameter and do not sign. Ethereum history is DefiLlama daily prices. Ethereum market overview is DefiLlama TVL plus separate DEX volume, fees, options notional, aggregator volume, and USD stablecoin sections. PulseX volume stays empty. Ethereum rankings and `get_scam_alerts` use DexScreener pools that include Ethereum WETH. `get_smart_money_feed`, `get_recent_swaps`, and `get_wallet_swaps` also accept `chain=ethereum` and do not invent PulseX swaps. These reads do not invent PulseX candles, volume, or a full-market token list. DexScreener `ranking=top`, `feed=community_takeovers`, `feed=ads`, and `includeOrders=true` are optional. Omit them and the PulseChain DexScreener payloads stay the same. Health includes Ethereum only when an ETHEREUM_* variable is set. Those reads do not change PulseChain defaults. Leave `ETHEREUM_*` unset for normal PulseChain use. `omnibridge_info` and `bridged_token_lookup` are research-only, do not sign or relay, and do not need those variables. They can also report public default limits, wrapped PLS, fee-manager reward addresses, the token-factory image, message `alreadyProcessed`, and bridged-token `bridgedContract`. That contract view does not replace the resolved address. pHEX stays the preferred HEX exception. `hex_stake_summary` and `get_bridge_stats` also accept `chain=ethereum` and do not sign. Do not put `AGENT_WALLET_MASTER_KEY` in this config. Wallets-on still uses the source launcher in section 3.
-
-`npx` runs the published package. That tarball already contains `dist/`. The git `prepare` script (which builds on `npm install` from a clone) does not run for an npm install.
-
-**Claude Desktop** — macOS `~/Library/Application Support/Claude/claude_desktop_config.json`, Windows `%APPDATA%\Claude\claude_desktop_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "pulsechain-mcp": {
-      "command": "npx",
-      "args": ["-y", "pulsechain-mcp"],
-      "env": {
-        "AGENT_WALLET_ENABLED": "false"
-      }
-    }
-  }
-}
-```
-
-**Cursor** — project `.cursor/mcp.json` or Cursor MCP settings. Same `mcpServers` block as Claude Desktop.
-
-**Generic MCP client:**
-
-```json
-{
-  "command": "npx",
-  "args": ["-y", "pulsechain-mcp"],
-  "env": {
-    "AGENT_WALLET_ENABLED": "false"
-  }
-}
-```
-
-Skip section 4 when the host already launches `npx -y pulsechain-mcp`. The installer below is for a source checkout.
-
 ### Clone and build
 
 **Recommended clone locations** (operator choice):
@@ -83,6 +43,40 @@ npm run build        # fine to re-run after pull
 Confirm `dist/index.js` exists. That file is the research-only host entry.
 
 **Path fill:** in examples, `REPLACE_WITH_ABSOLUTE_PATH` means the **clone root only** (folder with `package.json` and `dist/`). Prefer forward slashes on Windows (`C:/Users/YOU/repos/pulsechain-mcp`).
+
+Research-only. No master key. Do not set `HTTP_TRANSPORT_PORT`.
+
+Optional env (defaults are fine for mainnet): `PULSECHAIN_RPC_URLS`, `PULSECHAIN_RPC_URL`, `PULSECHAIN_NETWORK`, `PULSECHAIN_EXPLORER_API` (BlockScout API; mainnet default `https://api.scan.pulsechain.com/api`; when `PULSECHAIN_NETWORK=testnet` and this is unset, the server uses the v4 testnet explorer). Ethereum research is optional and off unless a tool call sets `chain` to `ethereum`: `ETHEREUM_RPC_URLS`, `ETHEREUM_RPC_URL`, `ETHEREUM_EXPLORER_API` (default `https://eth.blockscout.com/api`, no key), and secret `ETHEREUM_EXPLORER_API_KEY` only when that explorer host requires one. Example: get_balance for 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 with chain=ethereum. get_token_info with crossChain=true compares the PulseChain state-fork copy, the bridged e* asset, and the pHEX exception without an RPC. Logs, gas, estimate_gas, get_transaction, get_token_history, get_market_overview, get_top_tokens, get_top_pairs, get_honeypots, defillama_pulsechain_tvl, defillama_pulsechain_protocols, and the DexScreener tools accept the same chain parameter and do not sign. Ethereum history is DefiLlama daily prices. Ethereum market overview is DefiLlama TVL plus separate DEX volume, fees, options notional, aggregator volume, and USD stablecoin sections. PulseX volume stays empty. Ethereum rankings and `get_scam_alerts` use DexScreener pools that include Ethereum WETH. `get_smart_money_feed`, `get_recent_swaps`, and `get_wallet_swaps` also accept `chain=ethereum` and do not invent PulseX swaps. These reads do not invent PulseX candles, volume, or a full-market token list. DexScreener `ranking=top`, `feed=community_takeovers`, `feed=ads`, and `includeOrders=true` are optional. Omit them and the PulseChain DexScreener payloads stay the same. Health includes Ethereum only when an ETHEREUM_* variable is set. Those reads do not change PulseChain defaults. Leave `ETHEREUM_*` unset for normal PulseChain use. `omnibridge_info` and `bridged_token_lookup` are research-only, do not sign or relay, and do not need those variables. They can also report public default limits, wrapped PLS, fee-manager reward addresses, the token-factory image, message `alreadyProcessed`, and bridged-token `bridgedContract`. That contract view does not replace the resolved address. pHEX stays the preferred HEX exception. `hex_stake_summary` and `get_bridge_stats` also accept `chain=ethereum` and do not sign. Do not put `AGENT_WALLET_MASTER_KEY` in this config. Wallets-on uses the launcher in section 3.
+
+**Claude Desktop** — macOS `~/Library/Application Support/Claude/claude_desktop_config.json`, Windows `%APPDATA%\Claude\claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "pulsechain-mcp": {
+      "command": "node",
+      "args": ["REPLACE_WITH_ABSOLUTE_PATH/dist/index.js"],
+      "env": {
+        "AGENT_WALLET_ENABLED": "false"
+      }
+    }
+  }
+}
+```
+
+**Cursor** — project `.cursor/mcp.json` or Cursor MCP settings. Same `mcpServers` block as Claude Desktop.
+
+**Generic MCP client:**
+
+```json
+{
+  "command": "node",
+  "args": ["REPLACE_WITH_ABSOLUTE_PATH/dist/index.js"],
+  "env": {
+    "AGENT_WALLET_ENABLED": "false"
+  }
+}
+```
 
 ---
 

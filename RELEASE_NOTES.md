@@ -1,3 +1,7 @@
+# Unreleased
+
+Install from GitHub. Clone the repository, run `npm install` and `npm run build`, then point the MCP host at `node` and the absolute path to `dist/index.js`. A published npm package is not the install path. Research-only default and wallet behavior are unchanged.
+
 # Release notes — pulsechain-mcp 1.2.15
 
 ## What shipped (1.2.15)

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Install from GitHub. Clone the repository, run `npm install` and `npm run build`, then point the MCP host at `node` and the absolute path to `dist/index.js`. A published npm package is not the install path. Research-only default and wallet behavior are unchanged.
+
 ## [1.2.15] - 2026-12-13
 
 `get_block` no longer reports 0 transactions when an RPC block header omits `transactions` or returns a non-array. The read fails with an RPC error. A multi-RPC list tries the next endpoint for that call and does not cool down the node that omitted the field. An empty `transactions` array still returns 0. A null block is still not found and does not fail over. The Ethereum `get_block` path uses the same rule. No wallet, spend-cap, or allowlist changes.
